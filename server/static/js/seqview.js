@@ -27,7 +27,7 @@ export function createSequenceView(container, data, {onSelect}) {
       const cell = h('span', {class: `c r-${site.residue}${site.called ? ' called' : ''}`,
         dataset: {pos: site.position},
         title: `${site.residue}${site.position}: ${site.probability.toFixed(3)}, ${site.votes} of ${site.folds} votes`
-          + (site.called ? ', called' : '')},
+          + (site.called ? ', predicted site' : '')},
         data.sequence[i]);
       // An uncalled letter's colour shows how close the residue came to a call: the plain text colour
       // with no vote, the residue's colour one vote short of the majority
@@ -47,9 +47,9 @@ export function createSequenceView(container, data, {onSelect}) {
 
   const legend = h('div', {class: 'legend'},
     h('span', {class: 'key'}, h('span', {class: 'c called r-S sample'}, 'S'), h('span', {class: 'c called r-T sample'}, 'T'),
-      h('span', {class: 'c called r-Y sample'}, 'Y'), 'called'),
+      h('span', {class: 'c called r-Y sample'}, 'Y'), 'predicted site'),
     h('span', {class: 'key'}, [0.1, 0.55, 1].map(a => h('span', {class: 'c r-S sample', style: {'--a': String(a)}}, 'S')),
-      'not called: the letter gains colour with the votes of the fold models'));
+      'other candidates: the letter gains colour with the votes of the fold models'));
   const knownKey = h('span', {class: 'key', hidden: true}, h('span', {class: 'c known sample'}, 'S'), 'UniProt site',
     h('span', {class: 'c known similarity sample'}, 'S'), 'by similarity');
   legend.append(knownKey);

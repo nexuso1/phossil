@@ -23,7 +23,7 @@ export function createTrack(container, data, {onSelect}) {
   const legend = h('div', {class: 'legend'});
   const axis = s('svg', {class: 'track-axis', width: LEFT, 'aria-hidden': 'true'});
   const plot = s('svg', {class: 'track-plot', role: 'img',
-    'aria-label': `Probability of each S, T and Y along ${data.id}: ${called} of ${sites.length} called. `
+    'aria-label': `Probability of each S, T and Y along ${data.id}: ${called} predicted sites among ${sites.length} candidates. `
       + 'The table below has every value.'});
   const scroller = h('div', {class: 'track-scroll', tabIndex: 0, role: 'group',
     'aria-label': 'Probability track, scrolls horizontally when zoomed'}, plot);
@@ -56,8 +56,8 @@ export function createTrack(container, data, {onSelect}) {
       legend.append(h('span', {class: 'key'}, h('span', {class: `swatch r-${residue}`}), residue));
     }
     legend.append(
-      h('span', {class: 'key'}, h('span', {class: 'swatch dot'}), 'called (majority of the fold models)'),
-      h('span', {class: 'key'}, h('span', {class: 'swatch faint'}), 'not called'));
+      h('span', {class: 'key'}, h('span', {class: 'swatch dot'}), 'predicted site (majority of the fold models)'),
+      h('span', {class: 'key'}, h('span', {class: 'swatch faint'}), 'other candidate'));
     if (known) {
       legend.append(h('span', {class: 'key'}, h('span', {class: 'swatch tri'}), 'UniProt site'),
         h('span', {class: 'key'}, h('span', {class: 'swatch tri hollow'}), 'by similarity'));
@@ -171,7 +171,7 @@ export function createTrack(container, data, {onSelect}) {
 
   function describe(site) {
     const lines = [`${site.residue}${site.position} · probability ${fmt.prob(site.probability)}`,
-      `${site.called ? 'called' : 'not called'}: ${site.votes} of ${site.folds} fold models vote for it (${site.model} model)`];
+      `${site.called ? 'predicted site' : 'not a predicted site'}: ${site.votes} of ${site.folds} fold models vote for it (${site.model} model)`];
     const annotation = known?.get(site.position);
     if (annotation) lines.push(`UniProt: ${EVIDENCE[annotation.evidence]}${annotation.note ? `, ${annotation.note}` : ''}`);
     if (plddt?.[site.position - 1] != null) lines.push(`pLDDT ${plddt[site.position - 1].toFixed(0)}`);

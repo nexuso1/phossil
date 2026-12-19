@@ -136,7 +136,7 @@
 
     <h2>What the server predicts</h2>
     <p>For every serine (S), threonine (T) and tyrosine (Y) of a protein the server gives the probability that
-      the residue is a phosphorylation site, and a yes/no call. The models are ESM2 protein language models
+      the residue is a phosphorylation site, and says whether it is a predicted site. The models are ESM2 protein language models
       finetuned on phosphorylation sites from dbPTM. Each model is an ensemble of five fold models; the
       probability shown is their mean.</p>
 
@@ -154,13 +154,13 @@
     <p>Fewer fold models are faster. The server runs on CPUs and does one job at a time, so a job can wait in
       a queue; its page shows the position, the progress and the remaining time.</p>
 
-    <h2>Thresholds and calls</h2>
+    <h2>Thresholds and predicted sites</h2>
     <p>The five fold models of an ensemble vote. A fold model votes for a residue when its own probability
       is at or above its own threshold, which was chosen to maximise the Matthews correlation coefficient
-      on validation proteins that fold model did not train on. A residue is called a phosphosite when more
+      on validation proteins that fold model did not train on. A residue is a predicted site when more
       than half of the fold models vote for it (3 of 5). The probability shown is the mean of the fold
-      models; it does not decide the call, so a called residue can have a lower probability than one that
-      is not called. With <em>per-residue thresholds</em>, each fold model of a joint ensemble votes on S,
+      models; it does not decide this, so a predicted site can have a lower probability than a residue
+      that is not one. With <em>per-residue thresholds</em>, each fold model of a joint ensemble votes on S,
       T and Y with its own threshold for that residue.</p>
 
     <h2>Input</h2>
@@ -173,9 +173,9 @@
 
     <h2>Result page</h2>
     <ul>
-      <li><strong>Track</strong>: one stem per candidate residue at its probability. Called sites are drawn
+      <li><strong>Track</strong>: one stem per candidate residue at its probability. Predicted sites are drawn
         solid with a dot, the others faint; the tooltip has the votes. Click a stem to select the residue.</li>
-      <li><strong>Sequence</strong>: called sites have a solid background; the letters of other candidates gain
+      <li><strong>Sequence</strong>: predicted sites have a solid background; the letters of other candidates gain
         the residue's colour with the number of fold models that vote for them.</li>
       <li><strong>Table</strong>: every candidate; click a column header to sort.</li>
       <li><strong>Downloads</strong>: a tab-separated table (one row per candidate) and JSON.</li>

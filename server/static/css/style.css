@@ -314,7 +314,9 @@ table.sites:not(.with-known) :is(th[data-key="known"], .known-cell) { display: n
   background: var(--surface-1);
 }
 .structure h2 { margin-bottom: 6px; }
-.structure-controls { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px; }
+.structure-controls {
+  display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 6px 8px; margin-bottom: 8px;
+}
 .viewer { position: relative; width: 100%; height: min(400px, 52vh); border-radius: 6px; overflow: hidden; background: var(--surface-2); }
 .structure-toggle { margin: 0 0 8px; font-size: .85rem; }
 .viewer-wrap { position: relative; }

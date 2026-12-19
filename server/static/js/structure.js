@@ -84,7 +84,7 @@ export function createStructurePanel(container, {onSelect, onPlddt, lookups}) {
   const caption = h('p', {class: 'hint structure-source'});
   const legend = h('div', {class: 'legend'});
   const modes = h('div', {class: 'segmented', role: 'radiogroup', 'aria-label': 'Colour the structure by', hidden: true});
-  for (const [value, label] of [['calls', 'Calls'], ['probability', 'Probability'], ['plddt', 'pLDDT']]) {
+  for (const [value, label] of [['calls', 'Predicted sites'], ['probability', 'Probability'], ['plddt', 'pLDDT']]) {
     modes.append(h('label', null, h('input', {type: 'radio', name: 'structure-colour', value, checked: value === mode,
       onchange: () => { mode = value; paint(); }}), h('span', null, label)));
   }
@@ -194,7 +194,7 @@ export function createStructurePanel(container, {onSelect, onPlddt, lookups}) {
     clear(caption);
     if (origin.kind === 'alphafold') {
       caption.append('AlphaFold DB model ', h('a', {href: origin.page, target: '_blank', rel: 'noopener'}, origin.id),
-        ` (version ${origin.version}, mean pLDDT ${Number(origin.meanPlddt).toFixed(0)}). A prediction, not an experiment.`);
+        ` (version ${origin.version}, mean pLDDT ${Number(origin.meanPlddt).toFixed(0)}).`);
       // B-factors of AlphaFold models are the per-residue confidence
       const plddt = new Array(view.length).fill(null);
       for (const atom of atoms) if (atom.atom === 'CA' && positionOf(atom) != null) plddt[positionOf(atom) - 1] = atom.b;
@@ -212,7 +212,7 @@ export function createStructurePanel(container, {onSelect, onPlddt, lookups}) {
       if (hoverLabel) viewer.removeLabel(hoverLabel);
       const at = positionOf(atom), site = siteAt.get(at);
       const text = at == null ? `${atom.resn} ${atom.resi}, chain ${atom.chain || '(unnamed)'}`
-        : `${THREE_TO_ONE[atom.resn] || atom.resn}${at}${site ? ` · ${site.probability.toFixed(3)}${site.called ? ' called' : ''}` : ''}`;
+        : `${THREE_TO_ONE[atom.resn] || atom.resn}${at}${site ? ` · ${site.probability.toFixed(3)}${site.called ? ' · predicted site' : ''}` : ''}`;
       hoverLabel = viewer.addLabel(text, {position: {x: atom.x, y: atom.y, z: atom.z}, fontSize: 12,
         fontColor: 'white', backgroundColor: 'black', backgroundOpacity: 0.8, inFront: true});
     }, () => {
@@ -262,17 +262,17 @@ export function createStructurePanel(container, {onSelect, onPlddt, lookups}) {
       for (const [kind, label] of [['very-high', '> 90'], ['high', '70–90'], ['low', '50–70'], ['very-low', '< 50']]) {
         legend.append(h('span', {class: 'key'}, h('span', {class: `swatch plddt ${kind}`}), label));
       }
-      legend.append(h('span', {class: 'key'}, 'sticks: called sites'));
+      legend.append(h('span', {class: 'key'}, 'sticks: predicted sites'));
     } else if (mode === 'probability' && !residueColours) {
       legend.append(h('span', {class: 'key'}, 'probability 0',
         h('span', {class: 'swatch ramp'}), '1'),
-        h('span', {class: 'key'}, 'sticks: called sites'));
+        h('span', {class: 'key'}, 'sticks: predicted sites'));
     } else {
       for (const residue of 'STY') {
         if (view.sites.some(site => site.residue === residue)) legend.append(h('span', {class: 'key'}, h('span', {class: `swatch r-${residue}`}), residue));
       }
-      legend.append(h('span', {class: 'key'}, mode === 'calls' ? 'called sites; sphere on the hydroxyl oxygen'
-        : 'deeper colour: higher probability; sticks: called sites'));
+      legend.append(h('span', {class: 'key'}, mode === 'calls' ? 'predicted sites; sphere on the hydroxyl oxygen'
+        : 'deeper colour: higher probability; sticks: predicted sites'));
     }
   }
 

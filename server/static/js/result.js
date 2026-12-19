@@ -63,7 +63,7 @@ export function renderResult(root, result, {jobId, ttl, onDeleted}) {
     h('div', null,
       h('h1', {tabIndex: -1}, 'Predicted phosphorylation sites'),
       h('p', {class: 'result-summary'},
-        `${fmt.int(result.called)}/${fmt.int(result.candidates)} sites called by the fold models' vote · `
+        `${fmt.int(result.called)} predicted sites among ${fmt.int(result.candidates)} S/T/Y candidates, by the fold models' vote · `
         + `${fmt.int(views.length)} ${views.length === 1 ? 'sequence' : 'sequences'} · model ${job.family}, `
         + `${MODE_LABELS[job.mode] || job.mode}${job.per_residue_thresholds ? ', per-residue thresholds' : ''}`
         + ` · ${fmt.duration(job.elapsed_seconds)}`)),
@@ -88,7 +88,7 @@ export function renderResult(root, result, {jobId, ttl, onDeleted}) {
     list.append(h('li', {dataset: {id: view.id}},
       h('a', {href: `#/job/${jobId}/${encodeURIComponent(view.id)}`},
         h('span', {class: 'protein-id'}, view.id),
-        h('span', {class: 'hint'}, `${fmt.int(view.called)} / ${fmt.int(view.sites.length)} called · ${fmt.int(view.length)} aa`))));
+        h('span', {class: 'hint'}, `${fmt.int(view.called)} of ${fmt.int(view.sites.length)} predicted · ${fmt.int(view.length)} aa`))));
   }
   const sidebar = h('nav', {class: 'proteins', 'aria-label': 'Sequences', hidden: views.length < 2},
     h('h2', null, `Sequences (${views.length})`), views.length > 8 ? filter : null, list);
@@ -145,17 +145,9 @@ export function renderResult(root, result, {jobId, ttl, onDeleted}) {
     }
     title.append(h('p', {class: 'protein-stats'},
       `${fmt.int(view.length)} residues · ${fmt.int(view.sites.length)} S/T/Y candidates · `,
-      h('strong', null, `${fmt.int(view.called)} called`)));
+      h('strong', null, `${fmt.int(view.called)} predicted ${view.called === 1 ? 'site' : 'sites'}`)));
     clear(knownSummary);
-    if (view.known) {
-      const calledKnown = view.sites.filter(site => site.called && view.known.has(site.position)).length;
-      knownSummary.append(h('p', null,
-        `UniProt annotates ${view.known.size} phosphorylation ${view.known.size === 1 ? 'site' : 'sites'}: `
-        + `${calledKnown} called, ${view.known.size - calledKnown} not called. `
-        + `${view.called - calledKnown} called ${view.called - calledKnown === 1 ? 'site is' : 'sites are'} not annotated.`),
-        h('p', {class: 'hint'}, 'Not a measure of accuracy: annotated sites of well-studied proteins were mostly part '
-          + 'of the training data.'));
-    } else if (view.note && lookups()) {
+    if (!view.known && view.note && lookups()) {
       knownSummary.append(h('p', {class: 'hint'}, view.note));
     }
   }
@@ -216,7 +208,7 @@ export function renderResult(root, result, {jobId, ttl, onDeleted}) {
       {key: 'window', label: `±${WINDOW} residues`},
       {key: 'probability', label: 'Probability', type: 'number'},
       {key: 'votes', label: 'Votes', type: 'number'},
-      {key: 'called', label: 'Called', type: 'number'},
+      {key: 'called', label: 'Predicted site', type: 'number'},
       {key: 'model', label: 'Model', type: 'text'},
       {key: 'known', label: 'UniProt', type: 'text'},
     ];
@@ -252,13 +244,13 @@ export function renderResult(root, result, {jobId, ttl, onDeleted}) {
       h('caption', {id: 'sites-caption'}, `Candidate residues of ${view.id}`), h('thead', null, headRow), body);
     const region = h('div', {class: 'table-scroll', role: 'region', 'aria-labelledby': 'sites-caption', tabIndex: 0}, element);
 
-    // Long proteins start with the called sites only
+    // Long proteins start with the predicted sites only
     const calledOnly = h('input', {type: 'checkbox', checked: view.sites.length > 400, onchange: applyFilter});
     const knownOnly = h('input', {type: 'checkbox', onchange: applyFilter});
     const knownLabel = h('label', {class: 'check inline-check', hidden: true}, knownOnly, h('span', null, 'UniProt sites only'));
     tableStatus = h('span', {class: 'hint'});
     box.append(h('div', {class: 'table-head'}, h('h3', null, 'Candidate residues'),
-      h('label', {class: 'check inline-check'}, calledOnly, h('span', null, 'Called only')), knownLabel, tableStatus), region);
+      h('label', {class: 'check inline-check'}, calledOnly, h('span', null, 'Predicted sites only')), knownLabel, tableStatus), region);
 
     let known = null;
     function applyFilter() {
