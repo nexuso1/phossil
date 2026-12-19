@@ -218,13 +218,15 @@ export function renderResult(root, result, {jobId, ttl, onDeleted}) {
     ];
     const headRow = h('tr');
     for (const column of columns) {
-      headRow.append(h('th', {scope: 'col', dataset: {type: column.type || '', key: column.key}},
+      headRow.append(h('th', {scope: 'col', dataset: {type: column.type || '', key: column.key},
+        'aria-sort': column.key === 'probability' ? 'descending' : null},
         column.type ? h('button', {type: 'button', commandfor: tableId, command: '--sort', 'aria-description': 'Sortable'},
           column.label, h('span', {class: 'sort-icon', 'aria-hidden': 'true'})) : column.label));
     }
     const body = h('tbody');
     const rows = new Map();
-    for (const site of view.sites) {
+    // The table opens with the most probable sites on top (ties in sequence order); the header shows it
+    for (const site of [...view.sites].sort((a, b) => b.probability - a.probability)) {
       const start = Math.max(0, site.position - 1 - WINDOW), end = Math.min(view.length, site.position + WINDOW);
       const row = h('tr', {dataset: {pos: site.position}, class: site.called ? 'called' : ''},
         h('td', {class: 'num', dataset: {value: site.position}},
