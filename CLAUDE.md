@@ -146,6 +146,23 @@ with `dataset_info*.csv` and `site_increase.csv`.
   LLRD, LoRA, recycling encoder) as hand-laid-out SVG, no dependencies. Coordinates are absolute and
   the legend's label widths are hardcoded, so check an Inkscape render after editing.
 
+### Prediction server
+
+`server/` is the CPU backend of the web server (`server/README.md` has the API and the commands). It serves
+ensemble prediction from release runs per model family (finetuning, LoRA) and mode: `single` (S + T + Y
+models), `st_y` (ST + Y), `sty` (joint), each residue set called at its run's `ensemble.json` threshold.
+`export_bundle.py` packs a family's release runs into a bundle (per member only the tensors that differ from
+the untrained model, as safetensors; `bundle.json` with arguments, thresholds and a self-test the server
+repeats on loading), refusing runs whose model arguments differ. `predictor.py` makes all 25 fold models of a
+family members of one `Ensemble` (`member_logits(members=...)`), so the frozen trunk runs once per batch across
+residue sets too. `app.py` is the FastAPI job queue (one process, one worker thread, jobs in memory).
+`benchmark.py` times it: ESM2 650M on an 8-core laptop CPU, seconds per 1022-residue chunk for single / st_y /
+sty: finetuning 7.3 / 6.1 / 4.8, LoRA 52.1 / 39.1 / 16.9 (~0.11 s per layer pass either way).
+**No release runs exist yet**, so `bundles/` (untracked) holds `--synthetic` bundles (pretrained backbone plus
+noise; right size and cost, meaningless predictions). `server/tests/` has a 50-protein toy dataset, tiny 8M
+release runs of both families and their bundles (`new_logs/`, `bundles/`: untracked, `train_runs.sh` rebuilds
+them), and three check scripts; `test_predictions.py` compares the server with `ensemble_predict.py`.
+
 ### GUIs
 
 `streamlit run gui/gui.py` (prediction demo), `streamlit run result_gui/results_gui.py`.

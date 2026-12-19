@@ -93,7 +93,9 @@ class Ensemble:
         for state in states:
             if state.keys() != reference.keys():
                 raise ValueError('the members have different state dict keys')
-            own.append({key: value for key, value in state.items() if not torch.equal(value, reference[key])})
+            # The same tensor object needs no comparison (states built over one set of shared tensors)
+            own.append({key: value for key, value in state.items()
+                        if value is not reference[key] and not torch.equal(value, reference[key])})
         self.specific = sorted(set().union(*own))
         model.load_state_dict(reference)
         model.eval().to(device)
@@ -173,9 +175,13 @@ class Ensemble:
         return text + '; no shared forward pass, every member runs the whole backbone'
 
     @torch.no_grad()
-    def member_logits(self, input_ids, attention_mask, shared=None):
-        """Logits of every member, (members, batch, tokens)."""
+    def member_logits(self, input_ids, attention_mask, shared=None, members=None):
+        """
+        Logits of every member, (members, batch, tokens); of the members with the given indices only
+        when `members` is set (the trunk is still run once for all of them).
+        """
         shared = self.shared if shared is None else shared
+        selected = self.members if members is None else [self.members[index] for index in members]
         inputs = {'input_ids': input_ids, 'attention_mask': attention_mask}
         try:
             if shared:
@@ -187,7 +193,7 @@ class Ensemble:
                 else:
                     raise RuntimeError('the first member-specific layer was never called')
                 self.mode = 'inject'
-            logits = [functional_call(self.model, member, (), inputs)[0] for member in self.members]
+            logits = [functional_call(self.model, member, (), inputs)[0] for member in selected]
         finally:
             self.mode, self.hidden = None, None
         logits = torch.stack(logits)

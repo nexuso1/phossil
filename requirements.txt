@@ -19,3 +19,9 @@ scikit-learn
 plotly
 tensorboard
 torchvision
+umap-learn
+
+fastapi
+uvicorn
+safetensors
+httpx

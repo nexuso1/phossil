@@ -1,0 +1,285 @@
+# Prediction server (backend)
+
+This HTTP API predicts phosphorylation sites with the release ensembles. It uses CPUs only.
+The user selects a model family (finetuning or LoRA) and a mode:
+
+| Mode | Models | Fold models |
+|---|---|---|
+| `single` | One model for each residue: S, T and Y | 15 |
+| `st_y` | One model for S and T together, and one model for Y | 10 |
+| `sty` | One model for S, T and Y together | 5 |
+
+Each model is an ensemble of five fold models from one release run. The probability of a residue is
+the mean of the five fold models. The server compares this probability with the threshold in the
+`ensemble.json` file of the run. The results are the same as those of `model/ensemble_predict.py`.
+Refer to `ensemble_prediction.md` for the meaning of the thresholds.
+
+## Files
+
+| File | Function |
+|---|---|
+| `export_bundle.py` | Makes a bundle from the release runs of one family. |
+| `bundle.py` | Defines the bundle format. |
+| `predictor.py` | Loads one family as one ensemble and makes the predictions. |
+| `app.py` | Contains the FastAPI application and the job queue. |
+| `benchmark.py` | Measures the prediction time. |
+| `tests/` | Contains the test data and the test scripts. |
+
+## 1. Export the models
+
+The server does not read the training checkpoints. It reads bundles. A bundle contains only the
+tensors that training changed. The server gets the pretrained backbone from Hugging Face.
+
+Do the export on the computer that has the checkpoints. No GPU is necessary.
+
+1. Go to the directory in which you trained the runs (`model/` or `scripts/`).
+2. Make sure that each run has `metadata.json`, `fold_N/best.ckpt` and `ensemble.json`.
+3. Do a check of each run with `ensemble_predict.py --verify`. The export does not do this check.
+4. Export the finetuning runs:
+
+   ```bash
+   python ../server/export_bundle.py --name finetuning --entry ft_selective -o ../bundles/finetuning new_logs/finetuning_drop_{S,T,Y,ST,STY}_2_650M_dbptm_v2_chunked_50_sc_release
+   ```
+
+5. Export the LoRA runs:
+
+   ```bash
+   python ../server/export_bundle.py --name lora --entry lora_model -o ../bundles/lora new_logs/lora_no_hpc_rank128_strength8_{S,T,Y,ST,STY}_2_650M_dbptm_v2_chunked_50_sc_release
+   ```
+
+Notes:
+
+- You can export some of the residue sets only. The server then gives only the modes for which the
+  bundle has all the runs.
+- All runs of one family must have the same model arguments. Examples are the LoRA rank, the LoRA
+  scale and the layers that training changed. If these arguments are different, the export stops.
+  The data arguments and the optimizer arguments can be different.
+- For ESM2 650M, the finetuning bundle is approximately 5.6 GiB and the LoRA bundle is approximately
+  3.2 GiB.
+- The export calculates the logits of one test sequence for each fold model and saves them in the
+  bundle. The server calculates these logits again when it loads the bundle. If the difference is
+  more than 1e-3, the server does not use the bundle.
+
+### Synthetic bundles
+
+There are no release runs at this time. For tests and for time measurements, you can make a
+synthetic bundle. Its fold models are the pretrained backbone with noise added, and its thresholds
+are 0.5. Its size and its speed are the same as those of a real bundle.
+
+**Its predictions have no meaning.** The API identifies such a bundle with `"synthetic": true`.
+
+The directory `bundles/` (not in git) contains the two synthetic bundles that these commands make:
+
+```bash
+python export_bundle.py --synthetic --name finetuning --entry ft_selective -o ../bundles/finetuning --args "--type 650M --indices=[-1,-2,-3]"
+```
+
+```bash
+python export_bundle.py --synthetic --name lora --entry lora_model -o ../bundles/lora --args "--type 650M --lora_rank 128 --lora_alpha 90.5097"
+```
+
+## 2. Start the server
+
+Install `fastapi` and `uvicorn` in addition to the training requirements. Then start the server from
+the top directory of the repository:
+
+```bash
+python server/app.py --bundles bundles --port 8000
+```
+
+- The server loads each bundle in `--bundles` when it starts. This takes approximately 20 seconds
+  for each family. If a bundle is defective, the server stops.
+- With `--lazy`, the server loads a family when the first job for that family starts. If the family
+  is defective, the server refuses all subsequent jobs for it (`503`). `/api/health` then shows
+  `failed` for the family.
+- At the first start, the server downloads the backbone into the Hugging Face cache.
+- Start **only one process**. The jobs and the models are in the memory of that process.
+- One worker thread does the jobs in sequence. Each job uses all the threads.
+
+| Option | Default | Function |
+|---|---|---|
+| `--bundles` | `bundles` | The directory that contains the bundles. |
+| `--host`, `--port` | `127.0.0.1`, `8000` | The address of the server. |
+| `--threads` | The CPU cores | The number of torch threads. |
+| `--default_family` | The first family | The family for requests that give no family. |
+| `--lazy` | Off | Load each family at its first job. |
+| `--max_proteins` | 100 | The maximum number of sequences in one job. |
+| `--max_residues` | 50,000 | The maximum number of residues in one job. |
+| `--max_queue` | 20 | The maximum number of jobs that wait or run. |
+| `--result_ttl` | 86,400 | The time in seconds that the server keeps a completed job. |
+| `--max_results` | 500 | The maximum number of completed jobs that the server keeps. |
+| `--token_budget` | 2048 | The maximum number of tokens in one batch. |
+| `--cors_origins` | None | The origins of the frontend, if the frontend is on a different host. |
+
+You can also start the server with `uvicorn --app-dir server app:app`. The server then reads the same
+settings from environment variables with the names `PHOSSIL_<OPTION>`, for example `PHOSSIL_BUNDLES`.
+
+**Safety of operation:**
+
+- The server has no authentication. The queue limit is the only rate limit. Put a reverse proxy
+  before the server.
+- Set a limit for the request body in the proxy. The server refuses an input that is too long, but
+  only after it reads the full request. `limits.max_characters` in `/api/models` gives the limit.
+- The results are only in memory. If the server starts again, all jobs are lost.
+
+## API
+
+The page `/docs` shows the interactive OpenAPI description.
+
+| Method and path | Function |
+|---|---|
+| `GET /api/health` | Shows the status of the server, the families and the number of active jobs. |
+| `GET /api/models` | Shows the families, their modes, their models, their thresholds and the input limits. |
+| `POST /api/jobs` | Sends sequences. The reply is the new job (`202`). |
+| `GET /api/jobs/{id}` | Shows the status of the job, the progress, the queue position and the remaining time. |
+| `GET /api/jobs/{id}/result` | Gives the predictions as JSON. `?format=tsv` gives a table. |
+| `DELETE /api/jobs/{id}` | Cancels a job that waits or runs. Deletes a completed job. |
+
+After a `DELETE`, the job does not exist (`404`). A job that runs stops after its current batch.
+
+### Send a job
+
+```json
+{"sequences": ">P04637\nMEEPQSDPSV...", "family": "finetuning", "mode": "single",
+ "per_residue_thresholds": false, "members": false}
+```
+
+| Field | Default | Function |
+|---|---|---|
+| `sequences` | – | FASTA text, or one sequence with no header. |
+| `family` | The default family | The model family. |
+| `mode` | `single` | `single`, `st_y` or `sty`. |
+| `per_residue_thresholds` | `false` | Use a different threshold for each residue in the models for more than one residue. |
+| `members` | `false` | Include the probability from each fold model in the result. |
+
+Rules for the input:
+
+- The identifier of a sequence is the header text before the first space. Each identifier must occur
+  only one time.
+- An identifier can have a maximum of 100 characters. Only letters, digits and `_ . | : -` are
+  permitted.
+- A sequence can contain the 20 amino acids and `X`, `B`, `Z`, `U`, `O`. Lower case letters are
+  permitted.
+- A sequence can have any length. The server divides a sequence of more than 1022 residues into
+  chunks that overlap. Then it joins the predictions, as the training datasets do.
+- The server refuses `per_residue_thresholds` if the bundle has no such thresholds for the model.
+
+### Job status
+
+`status` is `queued`, `running`, `done` or `failed`.
+
+- `progress` is the fraction of the residues that the server has completed.
+- `eta_seconds` is the estimated remaining time. With `--lazy`, the estimate for the first job
+  includes the time to load the models.
+- `queue_position` is the number of jobs that are before this job.
+
+### Result
+
+The JSON result has one entry for each sequence, in the sequence of the input. Each entry has
+parallel lists. Each list has one value for each candidate residue.
+
+```json
+{"job": {"id": "...", "status": "done", "family": "finetuning", "mode": "single", "...": "..."},
+ "synthetic": false,
+ "models": [{"model": "S", "residues": ["S"], "folds": [0, 1, 2, 3, 4], "threshold": 0.41, "...": "..."}],
+ "candidates": 71, "called": 23,
+ "proteins": [{"id": "P04637", "length": 393, "sequence": "MEEPQSDPSV...",
+               "positions": [6, 9, 15], "residues": ["S", "S", "S"],
+               "probabilities": [0.71, 0.64, 0.93], "phosphosites": [1, 1, 1],
+               "thresholds": [0.41, 0.41, 0.41], "models": ["S", "S", "S"]}]}
+```
+
+| Field | Content |
+|---|---|
+| `positions` | The position of the residue in the sequence. The first residue has the position 1. |
+| `residues` | The residue (`S`, `T` or `Y`). |
+| `probabilities` | The mean probability of the fold models. |
+| `phosphosites` | `1` if the probability is equal to or more than the threshold. If not, `0`. |
+| `thresholds` | The threshold that the server used for this residue. |
+| `models` | The model that gave the prediction (`S`, `T`, `Y`, `ST` or `STY`). |
+| `members` | Only with `members`: the probabilities from each fold model. |
+
+The TSV table has one row for each candidate residue. Its columns are `id`, `position`, `residue`,
+`probability`, `phosphosite`, `threshold` and `model`. With `members`, it also has one
+`probability_fold_N` column for each fold model.
+
+### Errors
+
+| Code | Cause | `detail` |
+|---|---|---|
+| `400` | The input is incorrect, a limit is exceeded, or the family or mode is not available. | A text message. |
+| `422` | The request body is incorrect. | A list from FastAPI. |
+| `404` | The job does not exist. Possibly the server deleted it. | A text message. |
+| `409` | The job is not completed, thus there is no result. | A text message. |
+| `503` | The queue is full, or the family is defective. | A text message. |
+
+If a job fails, the status shows only that it failed. The server log shows the cause.
+
+## Operation on a CPU
+
+All fold models of one family have the same architecture and the same pretrained backbone. Thus the
+server puts them into one ensemble (`predictor.py`). The backbone is in memory only one time for each
+family. Each fold model adds only its own tensors.
+
+- **Finetuning** changes only the last 3 of the 33 layers. Thus the server calculates the first 30
+  layers one time for each batch. All fold models of all residue sets use this result. The number of
+  layer calculations is 30 + 15 × 3 for `single`, 30 + 10 × 3 for `st_y` and 30 + 5 × 3 for `sty`.
+- **LoRA** has adapters in each layer. Thus the fold models can share only the memory. Each fold
+  model calculates all 33 layers: 15 full calculations for `single`, 10 for `st_y` and 5 for `sty`.
+
+### Prediction time
+
+The table shows the time in seconds for one protein. The conditions were: synthetic ESM2 650M
+bundles, an AMD Ryzen 7 250 CPU (8 cores, laptop), 8 threads, float32. The time is a function of the
+architecture only. Thus trained models have the same time. The file `benchmark_ryzen7_8threads.csv`
+contains the measurements.
+
+| Family | Mode | Fold models | 200 residues | 500 residues | 1022 residues |
+|---|---|---|---|---|---|
+| finetuning | `single` | 15 | 1.3 | 3.3 | 7.3 |
+| finetuning | `st_y` | 10 | 1.0 | 2.8 | 6.1 |
+| finetuning | `sty` | 5 | 0.8 | 2.0 | 4.8 |
+| LoRA | `single` | 15 | 9.1 | 23.5 | 52.1 |
+| LoRA | `st_y` | 10 | 6.0 | 16.2 | 39.1 |
+| LoRA | `sty` | 5 | 3.0 | 7.5 | 16.9 |
+
+- One layer calculation for a full chunk takes approximately 0.11 seconds for the two families.
+  LoRA is 3.5 to 7 times slower because it does more layer calculations.
+- A protein of more than 1022 residues uses approximately one full chunk for each 766 residues.
+  Example: titin (34,350 residues, 45 chunks) takes approximately 5.5 minutes with finetuning
+  `single` and approximately 39 minutes with LoRA `single`. These two values are estimates.
+- The time increases a small amount faster than the length. Thus many short proteins are faster
+  than one long protein with the same number of residues.
+
+Memory: with all five residue sets, the finetuning family uses approximately 8 GB and the LoRA family
+approximately 6 GB. These values are estimates from the bundle sizes (backbone 2.6 GB).
+
+To measure the time on a different computer:
+
+```bash
+python server/benchmark.py bundles/finetuning bundles/lora --threads 8 -o benchmark.csv
+```
+
+## Tests
+
+The directory `tests/` contains:
+
+- A small dataset (`info.json`, `splits.json`): 50 short dbPTM v2 proteins in release splits.
+  `make_dataset.py` makes it.
+- Ten small release runs on this dataset (`new_logs/ft_<residues>` and `new_logs/lora_<residues>`):
+  ESM2 8M, 2 epochs, all five residue sets.
+- The bundles from these runs (`bundles/ft` and `bundles/lora`).
+
+The small runs are not good predictors. But they are real checkpoints with real `ensemble.json`
+files.
+
+`new_logs/` and `bundles/` are not in git (2 GB). `tests/train_runs.sh` deletes them and makes them
+again. This takes approximately 10 minutes on a CPU.
+
+Do the tests from `server/tests/`:
+
+| Script | Function |
+|---|---|
+| `test_predictions.py` | Compares the server predictions with those of `model/ensemble_predict.py`. It does this for the two families and all modes, with long proteins included. Approximately 3 minutes. |
+| `test_api.py [<bundles> <family>]` | Does a test of the API: input errors, the queue limit, cancellation, JSON and TSV results. It needs `httpx`. |
+| `test_mixed_bundle.py` | Makes sure that the server correctly loads a bundle in which the fold models contain different tensors. |
