@@ -1,6 +1,7 @@
-// The probability track: one stem per candidate residue along the protein, thresholds as dashed
-// lines, and below the axis the sites UniProt knows and the structure's pLDDT. Colours come from CSS
-// classes (r-S / r-T / r-Y), so the theme can change without redrawing.
+// The probability track: one stem per candidate residue along the protein at its mean probability
+// (the call is the fold models' vote, so there is no threshold line), and below the axis the sites
+// UniProt knows and the structure's pLDDT. Colours come from CSS classes (r-S / r-T / r-Y), so the
+// theme can change without redrawing.
 
 import {$, clear, debounceFrame, fmt, h, hideTooltip, s, showTooltip} from './util.js';
 
@@ -13,7 +14,7 @@ export function plddtClass(value) {
   return PLDDT_CLASSES.find(([limit]) => value >= limit)[1];
 }
 
-// `data`: {id, length, sites: [{position, residue, probability, called, threshold, model}] by position}
+// `data`: {id, length, sites: [{position, residue, probability, called, votes, folds, model}] by position}
 export function createTrack(container, data, {onSelect}) {
   let zoom = 1, known = null, plddt = null, selected = null, width = 0;
   const sites = data.sites;
@@ -50,17 +51,13 @@ export function createTrack(container, data, {onSelect}) {
 
   function drawLegend() {
     clear(legend);
-    // Each residue with the threshold(s) its stems are called at
     for (const residue of 'STY') {
-      const thresholds = [...new Set(sites.filter(site => site.residue === residue).map(site => site.threshold))];
-      if (!thresholds.length) continue;
-      legend.append(h('span', {class: 'key'}, h('span', {class: `swatch r-${residue}`}),
-        `${residue} · threshold ${thresholds.map(value => value.toFixed(2)).join(' / ')}`));
+      if (!sites.some(site => site.residue === residue)) continue;
+      legend.append(h('span', {class: 'key'}, h('span', {class: `swatch r-${residue}`}), residue));
     }
     legend.append(
-      h('span', {class: 'key'}, h('span', {class: 'swatch dot'}), 'called'),
-      h('span', {class: 'key'}, h('span', {class: 'swatch faint'}), 'not called'),
-      h('span', {class: 'key'}, h('span', {class: 'swatch dash'}), 'threshold'));
+      h('span', {class: 'key'}, h('span', {class: 'swatch dot'}), 'called (majority of the fold models)'),
+      h('span', {class: 'key'}, h('span', {class: 'swatch faint'}), 'not called'));
     if (known) {
       legend.append(h('span', {class: 'key'}, h('span', {class: 'swatch tri'}), 'UniProt site'),
         h('span', {class: 'key'}, h('span', {class: 'swatch tri hollow'}), 'by similarity'));
@@ -111,16 +108,6 @@ export function createTrack(container, data, {onSelect}) {
     }
     plot.append(s('line', {class: 'baseline', x1: 0, x2: w, y1: bottom, y2: bottom}));
 
-    // Thresholds, in the residue's colour when only that residue is called at it
-    const thresholds = new Map();
-    for (const site of sites) {
-      if (!thresholds.has(site.threshold)) thresholds.set(site.threshold, new Set());
-      thresholds.get(site.threshold).add(site.residue);
-    }
-    for (const [value, residues] of thresholds) {
-      plot.append(s('line', {class: `threshold ${residues.size === 1 ? `r-${[...residues][0]}` : ''}`,
-        x1: 0, x2: w, y1: y(value), y2: y(value)}));
-    }
     for (const site of sites) {
       if (site.called) plot.append(s('circle', {class: `head r-${site.residue}`, cx: x(site.position), cy: y(site.probability), r: 4}));
     }
@@ -184,7 +171,7 @@ export function createTrack(container, data, {onSelect}) {
 
   function describe(site) {
     const lines = [`${site.residue}${site.position} · probability ${fmt.prob(site.probability)}`,
-      `${site.called ? 'called' : 'not called'} at ${fmt.prob(site.threshold)} (${site.model} model)`];
+      `${site.called ? 'called' : 'not called'}: ${site.votes} of ${site.folds} fold models vote for it (${site.model} model)`];
     const annotation = known?.get(site.position);
     if (annotation) lines.push(`UniProt: ${EVIDENCE[annotation.evidence]}${annotation.note ? `, ${annotation.note}` : ''}`);
     if (plddt?.[site.position - 1] != null) lines.push(`pLDDT ${plddt[site.position - 1].toFixed(0)}`);

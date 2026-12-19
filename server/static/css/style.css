@@ -231,7 +231,6 @@ details summary { cursor: pointer; font-weight: 600; margin-bottom: 6px; }
 .track .stem.faint { stroke-width: 1; opacity: .5; }
 .track .stem.called { stroke-width: 2; }
 .track .head { fill: var(--hue); stroke: var(--surface-1); stroke-width: 2; }
-.track .threshold { stroke: var(--hue, var(--text-secondary)); stroke-width: 1.2; stroke-dasharray: 5 4; }
 .track .known { fill: var(--text-primary); stroke: var(--text-primary); stroke-width: 1; }
 .track .known.hollow { fill: none; }
 .track .cursor { pointer-events: none; }
@@ -262,7 +261,7 @@ details summary { cursor: pointer; font-weight: 600; margin-bottom: 6px; }
   color: var(--text-secondary);
 }
 /* A candidate that is not called: only the letter is coloured, from the text colour at probability 0 to
-   the residue's colour at its threshold (--a, 0 to 1). The second `color` needs color-mix(). */
+   the residue's colour one vote short of a call (--a, 0 to 1). The second `color` needs color-mix(). */
 .c {
   cursor: pointer; border-radius: 2px; padding: 2px 0; color: inherit;
   color: color-mix(in srgb, var(--letter) calc(var(--a, 0) * 100%), var(--text-primary));

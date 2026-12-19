@@ -86,6 +86,9 @@ def export_runs(cli):
         if not run_folds:
             raise SystemExit(f'No finished fold with a best.ckpt in {run_dir}.')
         thresholds = load_thresholds(run_dir, run_folds)
+        if len(residues) > 1 and 'fold_residue_thresholds' not in thresholds:
+            print(f'NOTE: {run_dir}/ensemble.json has no per-residue thresholds of the folds (tuned by an older '
+                  f'version or without the info file); `python ensemble_predict.py {run_dir}` tunes it again')
         described[residues] = {'run': os.path.basename(run_dir), 'residues': list(residues), 'folds': run_folds,
                                'thresholds': thresholds, 'args': data['args']}
         sources[residues] = (run_dir, run_folds)
@@ -131,7 +134,9 @@ def export_synthetic(cli):
     note = 'synthetic members (pretrained backbone plus noise): for timing and development only'
     described = {residues: {'run': f'synthetic_{residues}', 'residues': list(residues), 'folds': folds,
                             'thresholds': {'folds': folds, 'residues': list(residues), 'threshold': 0.5,
-                                           'residue_thresholds': {residue: 0.5 for residue in residues},
+                                           'fold_thresholds': {str(fold): 0.5 for fold in folds},
+                                           'fold_residue_thresholds': {
+                                               str(fold): {residue: 0.5 for residue in residues} for fold in folds},
                                            'tuned_on': note}}
                  for residues in cli.residue_sets}
     selftest = {}

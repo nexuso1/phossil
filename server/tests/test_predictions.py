@@ -1,6 +1,7 @@
 # The server's predictions against those of model/ensemble_predict.py, on the tiny runs in new_logs/
 # and the bundles exported from them (bundles/; see train_runs.sh). For both families and every mode,
-# with and without per-residue thresholds: the same rows, residues, models and calls, and the same
+# with and without per-residue thresholds: the same rows, residues, models, votes and calls (the vote
+# is also recomputed here from the member probabilities), and the same
 # mean and member probabilities up to the 5 decimals of the reference table. The input has a short,
 # a 700-residue, a 1023-residue (two chunks) and a 2500-residue protein and one without S/T/Y.
 #
@@ -47,6 +48,17 @@ for name, entry in [('ft', 'ft_selective'), ('lora', 'lora_model')]:
             columns = ['probability'] + [column for column in table if column.startswith('probability_fold')]
             diff = max(float((merged[column] - merged[column + '_ref']).abs().max()) for column in columns)
             calls = int((merged['phosphosite'] != merged['phosphosite_ref']).sum())
+            calls += int((merged['votes'] != merged['votes_ref']).sum())
+            # The vote, recomputed here from the member probabilities and the thresholds in the bundle
+            for residues in runs:
+                tuned, rows = family.runs[residues]['thresholds'], table[table['model'] == residues]
+                own = per_residue and len(residues) > 1
+                votes = sum((rows[f'probability_fold_{fold}'].to_numpy()
+                             >= (rows['residue'].map(tuned['fold_residue_thresholds'][str(fold)]).to_numpy() if own
+                                 else tuned['fold_thresholds'][str(fold)])).astype(int)
+                            for fold in family.runs[residues]['folds'])
+                assert (votes == rows['votes'].to_numpy()).all()
+                assert ((votes >= 3) == (rows['phosphosite'].to_numpy() == 1)).all()
             in_order = list(dict.fromkeys(table['id'])) == [p for p in proteins if p in set(table['id'])]
             print(f'{name} {mode} per_residue={per_residue}: {len(table)} rows, max |probability diff| {diff:.1e}, '
                   f'{calls} calls differ, input order {in_order}')

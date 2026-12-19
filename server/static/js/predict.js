@@ -196,8 +196,13 @@ function renderFamilies() {
   renderModes();
 }
 
+// The range of the fold models' own thresholds, per model
 function thresholdsText(mode) {
-  return mode.models.map(model => `${model.model} ≥ ${Number(model.threshold).toFixed(2)}`).join(', ');
+  return mode.models.map(model => {
+    const values = Object.values(model.fold_thresholds).map(Number);
+    const low = Math.min(...values).toFixed(2), high = Math.max(...values).toFixed(2);
+    return `${model.model} ${low === high ? low : `${low}–${high}`}`;
+  }).join(', ');
 }
 
 function renderModes() {
@@ -210,7 +215,7 @@ function renderModes() {
   const initial = family.modes[preferred] ? preferred : Object.keys(family.modes)[0];
   for (const name of models.modes) {
     const mode = family.modes[name];
-    const detail = mode ? `${mode.members} fold models · thresholds ${thresholdsText(mode)}`
+    const detail = mode ? `${mode.members} fold models · their thresholds ${thresholdsText(mode)}`
       : 'not available for this model';
     box.append(choice('mode', name, MODE_LABELS[name] || name, detail, {checked: name === initial, disabled: !mode}));
   }

@@ -11,9 +11,15 @@ The user selects a model family (finetuning or LoRA) and a mode:
 | `sty` | One model for S, T and Y together | 5 |
 
 Each model is an ensemble of five fold models from one release run. The probability of a residue is
-the mean of the five fold models. The server compares this probability with the threshold in the
-`ensemble.json` file of the run. The results are the same as those of `model/ensemble_predict.py`.
-Refer to `ensemble_prediction.md` for the meaning of the thresholds.
+the mean of the five fold models.
+
+The fold models make the decision by a vote. Each fold model has its own threshold in the
+`ensemble.json` file of the run. A fold model votes for a residue if its own probability is equal to
+or more than its own threshold. The residue is a phosphosite if a minimum of three of the five fold
+models vote for it. Thus the mean probability does not make the decision.
+
+The results are the same as those of `model/ensemble_predict.py`. Refer to `ensemble_prediction.md`
+for the meaning of the thresholds.
 
 ## Files
 
@@ -218,7 +224,7 @@ After a `DELETE`, the job does not exist (`404`). A job that runs stops after it
 | `sequences` | – | FASTA text, or one sequence with no header. |
 | `family` | The default family | The model family. |
 | `mode` | `single` | `single`, `st_y` or `sty`. |
-| `per_residue_thresholds` | `false` | Use a different threshold for each residue in the models for more than one residue. |
+| `per_residue_thresholds` | `false` | In a model for more than one residue, each fold model votes with its own threshold for that residue. |
 | `members` | `false` | Include the probability from each fold model in the result. |
 
 Rules for the input:
@@ -250,12 +256,13 @@ parallel lists. Each list has one value for each candidate residue.
 ```json
 {"job": {"id": "...", "status": "done", "family": "finetuning", "mode": "single", "...": "..."},
  "synthetic": false,
- "models": [{"model": "S", "residues": ["S"], "folds": [0, 1, 2, 3, 4], "threshold": 0.41, "...": "..."}],
+ "models": [{"model": "S", "residues": ["S"], "folds": [0, 1, 2, 3, 4],
+             "fold_thresholds": {"0": 0.41, "1": 0.38, "2": 0.45, "3": 0.40, "4": 0.43}, "...": "..."}],
  "candidates": 71, "called": 23,
  "proteins": [{"id": "P04637", "length": 393, "sequence": "MEEPQSDPSV...",
                "positions": [6, 9, 15], "residues": ["S", "S", "S"],
-               "probabilities": [0.71, 0.64, 0.93], "phosphosites": [1, 1, 1],
-               "thresholds": [0.41, 0.41, 0.41], "models": ["S", "S", "S"]}]}
+               "probabilities": [0.71, 0.40, 0.93], "votes": [5, 2, 5],
+               "phosphosites": [1, 0, 1], "models": ["S", "S", "S"]}]}
 ```
 
 | Field | Content |
@@ -263,13 +270,16 @@ parallel lists. Each list has one value for each candidate residue.
 | `positions` | The position of the residue in the sequence. The first residue has the position 1. |
 | `residues` | The residue (`S`, `T` or `Y`). |
 | `probabilities` | The mean probability of the fold models. |
-| `phosphosites` | `1` if the probability is equal to or more than the threshold. If not, `0`. |
-| `thresholds` | The threshold that the server used for this residue. |
+| `votes` | The number of fold models that vote for the residue (0 to 5). |
+| `phosphosites` | `1` if more than half of the fold models vote for the residue. If not, `0`. |
 | `models` | The model that gave the prediction (`S`, `T`, `Y`, `ST` or `STY`). |
 | `members` | Only with `members`: the probabilities from each fold model. |
 
+`models` in the result gives the thresholds of each fold model (`fold_thresholds`). For a model for
+more than one residue, `fold_residue_thresholds` gives the thresholds for each residue.
+
 The TSV table has one row for each candidate residue. Its columns are `id`, `position`, `residue`,
-`probability`, `phosphosite`, `threshold` and `model`. With `members`, it also has one
+`probability`, `votes`, `phosphosite` and `model`. With `members`, it also has one
 `probability_fold_N` column for each fold model.
 
 ### Errors

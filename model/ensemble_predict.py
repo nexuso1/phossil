@@ -19,14 +19,20 @@
 # forward code; the first batch is run both ways and the trunk is dropped (with a warning) should the
 # two disagree.
 #
-# Threshold. The members' saved validation predictions are pooled: on a release run every protein is
-# the dev protein of exactly one member, so these are out-of-fold predictions of the whole dataset.
-# The MCC-maximising threshold of the pool (the sweep of threshold_metrics.py) is applied to the mean
-# probability. It is a single-member operating point on five times the data a fold's own threshold
-# is tuned on. A threshold for the average itself cannot be tuned: no protein of the dataset is
-# unseen by more than one member. Joint runs (several residues) also get one threshold per residue
-# (--per_residue_thresholds applies them). Thresholds and the pooled validation metrics go to
-# <run dir>/ensemble.json; those metrics are selection-biased validation numbers, not an estimate.
+# Call. The members vote: each one calls a site when its own probability reaches its own threshold,
+# the MCC-maximising threshold of its validation predictions (the sweep of threshold_metrics.py), and
+# a residue is called a site when more than half of the members call it (3 of 5; a tie of an even
+# number of --folds is no call). The reported probability is still the members' mean; it is not what
+# the call is made on, so a called residue can have a lower mean than an uncalled one. Each threshold
+# is the operating point of the one model it was tuned for. Nothing can be tuned for the five
+# together, vote or mean: no protein of the dataset is unseen by more than one member. Joint runs
+# (several residues) also get one threshold per member and residue (--per_residue_thresholds votes
+# with them).
+#   The thresholds go to <run dir>/ensemble.json, with those of the pooled validation predictions
+# (on a release run every protein is the dev protein of exactly one member, so the pool is the
+# out-of-fold predictions of the whole dataset) and the pool's metrics, for reference: `threshold`
+# and `residue_thresholds` are not used for calls. Those metrics are selection-biased validation
+# numbers, not an estimate.
 #   The training loop writes that file itself when the last fold of a run on release splits finishes
 #   (training.save_ensemble_thresholds), so prediction only reads it. It is tuned here only for runs
 #   that lack it, on request (below, or --retune), or in memory for a subset of the folds (--folds).
@@ -39,7 +45,8 @@
 #   python ensemble_predict.py new_logs/<run> --entry ft_selective --verify
 #
 # Output: one row per candidate residue (the run's --residues) of every input protein, with its
-# 1-based position, the mean probability and the call; --members adds each member's probability.
+# 1-based position, the mean probability, the number of members voting for it and the call;
+# --members adds each member's probability.
 # Proteins longer than the model context are chunked and stitched exactly as the datasets are
 # (chunk_proteins.py's bounds, stitch_chunk_predictions).
 #
@@ -330,6 +337,14 @@ def tune_thresholds(run_dir, run_args, folds=None):
         sequences = whole_sequences(pd.read_json(info_path))
         letters = np.array([sequences[row.id][int(position)] for row in pooled.itertuples()
                             for position in row.sequence_indices])
+        # The member of every pooled prediction, in the order flatten_predictions pools them
+        member = np.concatenate([np.full(int(frame['sequence_indices'].str.len().sum()), fold)
+                                 for fold, frame in frames.items()])
+        result['fold_residue_thresholds'] = {
+            str(fold): {residue: optimal_mcc_threshold(logits[(member == fold) & (letters == residue)],
+                                                       labels[(member == fold) & (letters == residue)])[0]
+                        for residue in result['residues']}
+            for fold in frames}
         result['residue_thresholds'], result['residue_validation'] = {}, {}
         for residue in result['residues']:
             of_residue = letters == residue
@@ -343,12 +358,14 @@ def tune_thresholds(run_dir, run_args, folds=None):
 
 def print_thresholds(tuned):
     validation = tuned['validation']
-    print(f'threshold {tuned["threshold"]:.4f} on {tuned["proteins"]} proteins, {validation["positions"]} '
-          f'candidates, {validation["sites"]} sites (folds {tuned["folds"]}); single-member validation '
-          f'MCC {validation["mcc"]:.4f}, precision {validation["precision"]:.3f}, recall '
-          f'{validation["recall"]:.3f}, AUPRC {validation["auprc"]:.4f}, AUROC {validation["auroc"]:.4f}')
-    print('thresholds of the single folds: '
+    print('thresholds of the folds (the vote): '
           + ', '.join(f'{fold}: {value:.3f}' for fold, value in tuned['fold_thresholds'].items()))
+    for fold, thresholds in tuned.get('fold_residue_thresholds', {}).items():
+        print(f'  fold {fold} per residue: ' + ', '.join(f'{r}: {value:.3f}' for r, value in thresholds.items()))
+    print(f'pooled, for reference: threshold {tuned["threshold"]:.4f} on {tuned["proteins"]} proteins, '
+          f'{validation["positions"]} candidates, {validation["sites"]} sites (folds {tuned["folds"]}); '
+          f'single-member validation MCC {validation["mcc"]:.4f}, precision {validation["precision"]:.3f}, recall '
+          f'{validation["recall"]:.3f}, AUPRC {validation["auprc"]:.4f}, AUROC {validation["auroc"]:.4f}')
     for residue, scores in tuned.get('residue_validation', {}).items():
         own, shared = scores['own_threshold'], scores['shared_threshold']
         print(f'  {residue}: own threshold {own["threshold"]:.4f} -> MCC {own["mcc"]:.4f}, recall '
@@ -466,22 +483,37 @@ def predict_chunks(ensemble, tokenizer, chunks, batch_size, device, progress=Tru
     return pd.DataFrame.from_records(records, columns=['logits', 'labels', 'sequence_indices', 'df_index'])
 
 
+def member_thresholds(residues, folds, tuned, per_residue=False):
+    """
+    The threshold of every member for every row, (rows, members): its own tuned one, of the row's
+    residue when `per_residue` is set. `tuned` with a `threshold` only (--threshold) gives every
+    member that one.
+    """
+    if 'fold_thresholds' not in tuned:
+        return np.full((len(residues), len(folds)), float(tuned['threshold']))
+    if per_residue:
+        if 'fold_residue_thresholds' not in tuned:
+            raise SystemExit('ensemble.json has no per-residue thresholds of the folds (not a joint run, tuned '
+                             'without the info file, or by an older version: tune again)')
+        return np.column_stack([pd.Series(residues).map(tuned['fold_residue_thresholds'][str(fold)]).to_numpy()
+                                for fold in folds]).astype(float)
+    return np.tile([float(tuned['fold_thresholds'][str(fold)]) for fold in folds], (len(residues), 1))
+
+
 def prediction_table(stitched, proteins, folds, tuned, per_residue=False, members=False):
-    """One row per candidate residue: mean probability over the members and the call."""
+    """
+    One row per candidate residue: mean probability over the members, the number of members that
+    call it at their own thresholds, and the call, which is their majority.
+    """
     ids = np.repeat(stitched['id'].to_numpy(), stitched['sequence_indices'].str.len())
     positions = np.concatenate([np.asarray(p, dtype=int) for p in stitched['sequence_indices']])
     probabilities = sigmoid(np.vstack([np.vstack(logits) for logits in stitched['logits']]).astype(float))
     table = pd.DataFrame({'id': ids, 'position': positions + 1,
                           'residue': [proteins[protein][position] for protein, position in zip(ids, positions)],
                           'probability': probabilities.mean(axis=1)})
-    if per_residue:
-        if 'residue_thresholds' not in tuned:
-            raise SystemExit('ensemble.json has no per-residue thresholds (not a joint run, or tuned without '
-                             'the info file)')
-        thresholds = table['residue'].map(tuned['residue_thresholds']).to_numpy()
-    else:
-        thresholds = tuned['threshold']
-    table['phosphosite'] = (table['probability'].to_numpy() >= thresholds).astype(int)
+    thresholds = member_thresholds(table['residue'].to_numpy(), folds, tuned, per_residue)
+    table['votes'] = (probabilities >= thresholds).sum(axis=1)
+    table['phosphosite'] = (2 * table['votes'].to_numpy() > len(folds)).astype(int)
     if members:
         for i, fold in enumerate(folds):
             table[f'probability_fold_{fold}'] = probabilities[:, i]
@@ -573,9 +605,9 @@ def main():
     parser.add_argument('-o', '--out', default=None, help='Output table (tab-separated; .gz compresses).')
     parser.add_argument('--folds', default=None, help='Comma-separated folds (default: every finished fold).')
     parser.add_argument('--retune', action='store_true', help='Tune the threshold again even if ensemble.json exists.')
-    parser.add_argument('--threshold', type=float, default=None, help='Use this threshold instead of the tuned one.')
+    parser.add_argument('--threshold', type=float, default=None, help='Use this threshold for every member instead of the tuned ones.')
     parser.add_argument('--per_residue_thresholds', action='store_true',
-                        help='Joint runs: call every residue at its own tuned threshold.')
+                        help='Joint runs: every member votes with its own threshold of the residue.')
     parser.add_argument('--members', action='store_true', help='Also write the probability of every member.')
     parser.add_argument('--no_shared_trunk', action='store_true', help='Run every member\'s full forward pass.')
     parser.add_argument('--batch_size', type=int, default=8)

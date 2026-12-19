@@ -78,8 +78,8 @@
         <details class="field" id="advanced">
           <summary>Options</summary>
           <label class="check"><input type="checkbox" id="per-residue-thresholds">
-            <span>Per-residue thresholds <span class="hint">call S, T and Y of a joint model each at its own tuned
-              threshold instead of the model's shared one</span></span></label>
+            <span>Per-residue thresholds <span class="hint">each fold model of a joint model votes on S, T and Y with
+              its own threshold for that residue instead of one threshold for all three</span></span></label>
           <label class="check"><input type="checkbox" id="members">
             <span>Fold-model probabilities <span class="hint">add each of the five fold models' probabilities to the
               downloads</span></span></label>
@@ -153,12 +153,13 @@
       a queue; its page shows the position, the progress and the remaining time.</p>
 
     <h2>Thresholds and calls</h2>
-    <p>A residue is called a phosphosite when its probability is at or above the threshold of the ensemble
-      that scored it. Each threshold was chosen to maximise the Matthews correlation coefficient on
-      validation proteins the respective fold model did not train on. Thresholds differ between ensembles,
-      so a probability of 0.4 can be a call for one residue and not for another; the result page draws each
-      threshold. With <em>per-residue thresholds</em>, a joint ensemble calls S, T and Y each at its own
-      threshold.</p>
+    <p>The five fold models of an ensemble vote. A fold model votes for a residue when its own probability
+      is at or above its own threshold, which was chosen to maximise the Matthews correlation coefficient
+      on validation proteins that fold model did not train on. A residue is called a phosphosite when more
+      than half of the fold models vote for it (3 of 5). The probability shown is the mean of the fold
+      models; it does not decide the call, so a called residue can have a lower probability than one that
+      is not called. With <em>per-residue thresholds</em>, each fold model of a joint ensemble votes on S,
+      T and Y with its own threshold for that residue.</p>
 
     <h2>Input</h2>
     <ul id="help-limits">
@@ -171,9 +172,9 @@
     <h2>Result page</h2>
     <ul>
       <li><strong>Track</strong>: one stem per candidate residue at its probability. Called sites are drawn
-        solid with a dot, the others faint. Dashed lines are the thresholds. Click a stem to select the residue.</li>
+        solid with a dot, the others faint; the tooltip has the votes. Click a stem to select the residue.</li>
       <li><strong>Sequence</strong>: called sites have a solid background; the letters of other candidates gain
-        the residue's colour as the probability nears the threshold.</li>
+        the residue's colour with the number of fold models that vote for them.</li>
       <li><strong>Table</strong>: every candidate; click a column header to sort.</li>
       <li><strong>Downloads</strong>: a tab-separated table (one row per candidate) and JSON.</li>
     </ul>

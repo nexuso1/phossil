@@ -150,7 +150,8 @@ with `dataset_info*.csv` and `site_increase.csv`.
 
 `server/` is the CPU backend of the web server (`server/README.md` has the API and the commands). It serves
 ensemble prediction from release runs per model family (finetuning, LoRA) and mode: `single` (S + T + Y
-models), `st_y` (ST + Y), `sty` (joint), each residue set called at its run's `ensemble.json` threshold.
+models), `st_y` (ST + Y), `sty` (joint), each residue set called by the vote of its run's fold models at their
+`ensemble.json` thresholds (as `ensemble_predict.py`).
 `export_bundle.py` packs a family's release runs into a bundle (per member only the tensors that differ from
 the untrained model, as safetensors; `bundle.json` with arguments, thresholds and a self-test the server
 repeats on loading), refusing runs whose model arguments differ. `predictor.py` makes all 25 fold models of a

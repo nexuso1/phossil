@@ -13,11 +13,13 @@ const EVIDENCE = {experimental: 'experimental', 'large-scale': 'large-scale stud
 const WINDOW = 7;       // residues shown on each side of a site in the table
 const collator = new Intl.Collator(undefined, {numeric: true, sensitivity: 'base'});
 
-// One protein of the result as a list of sites ordered by position
-function prepare(protein) {
+// One protein of the result as a list of sites ordered by position. A site is called by the majority
+// vote of its model's fold models: `votes` of `folds` voted for it
+function prepare(protein, folds) {
   const sites = protein.positions.map((position, i) => ({position, residue: protein.residues[i],
     probability: protein.probabilities[i], called: protein.phosphosites[i] === 1,
-    threshold: protein.thresholds[i], model: protein.models[i]})).sort((a, b) => a.position - b.position);
+    votes: protein.votes[i], folds: folds.get(protein.models[i]),
+    model: protein.models[i]})).sort((a, b) => a.position - b.position);
   const id = accessionOf(protein.id);
   return {id: protein.id, length: protein.length, sequence: protein.sequence, sites,
     called: sites.filter(site => site.called).length,
@@ -26,7 +28,8 @@ function prepare(protein) {
 }
 
 export function renderResult(root, result, {jobId, ttl, onDeleted}) {
-  const views = result.proteins.map(prepare);
+  const folds = new Map(result.models.map(model => [model.model, model.folds.length]));
+  const views = result.proteins.map(protein => prepare(protein, folds));
   let current = null, track = null, sequence = null, table = null;
   const lookups = () => store.get('lookups', true);
 
@@ -60,7 +63,7 @@ export function renderResult(root, result, {jobId, ttl, onDeleted}) {
     h('div', null,
       h('h1', {tabIndex: -1}, 'Predicted phosphorylation sites'),
       h('p', {class: 'result-summary'},
-        `${fmt.int(result.called)}/${fmt.int(result.candidates)} sites pass optimal thresholds · `
+        `${fmt.int(result.called)}/${fmt.int(result.candidates)} sites called by the fold models' vote · `
         + `${fmt.int(views.length)} ${views.length === 1 ? 'sequence' : 'sequences'} · model ${job.family}, `
         + `${MODE_LABELS[job.mode] || job.mode}${job.per_residue_thresholds ? ', per-residue thresholds' : ''}`
         + ` · ${fmt.duration(job.elapsed_seconds)}`)),
@@ -212,6 +215,7 @@ export function renderResult(root, result, {jobId, ttl, onDeleted}) {
       {key: 'residue', label: 'Residue', type: 'text'},
       {key: 'window', label: `±${WINDOW} residues`},
       {key: 'probability', label: 'Probability', type: 'number'},
+      {key: 'votes', label: 'Votes', type: 'number'},
       {key: 'called', label: 'Called', type: 'number'},
       {key: 'model', label: 'Model', type: 'text'},
       {key: 'known', label: 'UniProt', type: 'text'},
@@ -237,6 +241,7 @@ export function renderResult(root, result, {jobId, ttl, onDeleted}) {
         h('td', {class: 'num prob', dataset: {value: site.probability}},
           h('span', {class: `bar r-${site.residue}`, style: {'--w': `${(site.probability * 100).toFixed(1)}%`}}),
           fmt.prob(site.probability)),
+        h('td', {class: 'num', dataset: {value: site.votes}}, `${site.votes}/${site.folds}`),
         h('td', {class: 'called-cell', dataset: {value: site.called ? 1 : 0}}, site.called ? 'yes' : ''),
         h('td', null, site.model),
         h('td', {class: 'known-cell'}));

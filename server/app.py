@@ -108,8 +108,8 @@ class JobRequest(BaseModel):
         'single', description='single: S, T and Y models; st_y: a joint S/T model and a Y model; '
                               'sty: one joint S/T/Y model.')
     per_residue_thresholds: bool = Field(
-        False, description='Call each residue of a joint model at its own tuned threshold instead of the '
-                           'model\'s shared one. No effect on single-residue models.')
+        False, description='In a joint model, every fold model votes with its own threshold of the residue '
+                           'instead of its one threshold for all residues. No effect on single-residue models.')
     members: bool = Field(False, description='Also return the probability of every fold model.')
 
 
@@ -301,13 +301,13 @@ def result_json(job):
     proteins = []
     for protein, sequence in job.proteins.items():
         entry = {'id': protein, 'length': len(sequence), 'sequence': sequence, 'positions': [], 'residues': [],
-                 'probabilities': [], 'phosphosites': [], 'thresholds': [], 'models': []}
+                 'probabilities': [], 'votes': [], 'phosphosites': [], 'models': []}
         rows = groups.get(protein)
         if rows is not None:
             entry.update(positions=rows['position'].tolist(), residues=rows['residue'].tolist(),
                          probabilities=rows['probability'].round(5).tolist(),
-                         phosphosites=rows['phosphosite'].tolist(),
-                         thresholds=rows['threshold'].round(5).tolist(), models=rows['model'].tolist())
+                         votes=rows['votes'].tolist(), phosphosites=rows['phosphosite'].tolist(),
+                         models=rows['model'].tolist())
         if member_columns:
             entry['members'] = {}
         if rows is not None:

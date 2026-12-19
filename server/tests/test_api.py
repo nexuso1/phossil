@@ -37,9 +37,10 @@ with TestClient(app) as c:
             time.sleep(0.5)
         print(mode, {k: s[k] for k in ['status', 'progress', 'elapsed_seconds', 'proteins', 'residues', 'error']})
         res = c.get(f'/api/jobs/{ids[mode]}/result').json()
-        print('  models', [(x['model'], x['threshold']) for x in res['models']], 'candidates', res['candidates'], 'called', res['called'], 'synthetic', res['synthetic'])
+        print('  models', [(x['model'], x['fold_thresholds']) for x in res['models']], 'candidates', res['candidates'], 'called', res['called'], 'synthetic', res['synthetic'])
         for p in res['proteins']:
             assert all(p['sequence'][pos - 1] == r for pos, r in zip(p['positions'], p['residues']))
+            assert all(call == (votes >= 3) for call, votes in zip(p['phosphosites'], p['votes']))
             assert len(p['positions']) == sum(p['sequence'].count(x) for x in 'STY'), p['id']
             print('  ', p['id'], p['length'], len(p['positions']), sorted(set(p['models'])), list(p.get('members', {})), p['probabilities'][:3])
         tsv = c.get(f'/api/jobs/{ids[mode]}/result?format=tsv'); print('  tsv', tsv.headers['content-type'], tsv.text.splitlines()[:2])

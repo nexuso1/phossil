@@ -14,9 +14,9 @@
 # member of every residue set, e.g. 30 + 15 * 3 layer passes for `single` instead of 15 * 33. LoRA has
 # adapters in every layer, so its members share the memory only and `single` costs 15 full passes.
 #
-# Chunking, stitching, averaging and thresholds are those of ensemble_predict.py: each residue set is
-# called at the threshold of its run's ensemble.json (the shared one, or one per residue for a joint
-# run on request).
+# Chunking, stitching, averaging and the call are those of ensemble_predict.py: the fold models of a
+# residue set vote, each at its own threshold from the run's ensemble.json (or, for a joint run on
+# request, at its own threshold of the residue), and the majority decides.
 
 import os
 import threading
@@ -37,7 +37,7 @@ MODE_DESCRIPTIONS = {'single': 'one model per residue (S, T, Y)',
                      'st_y': 'a joint S/T model and a Y model',
                      'sty': 'one joint S/T/Y model'}
 MAX_LENGTH, OVERLAP = 1022, 256     # chunking of long proteins, as in scripts/chunk_proteins.py
-COLUMNS = ['id', 'position', 'residue', 'probability', 'phosphosite', 'threshold', 'model']
+COLUMNS = ['id', 'position', 'residue', 'probability', 'votes', 'phosphosite', 'model']
 
 
 class Cancelled(Exception):
@@ -52,6 +52,9 @@ class Family:
         self.name = self.meta['name']
         self.runs = {residues: self.meta['runs'][residues] for residues in RESIDUE_SETS
                      if residues in self.meta['runs']}
+        for residues, run in self.runs.items():
+            if 'fold_thresholds' not in run['thresholds']:
+                raise ValueError(f'{bundle_dir}: no fold thresholds for {residues}, export the bundle again')
         self.modes = [mode for mode, needed in MODES.items() if all(r in self.runs for r in needed)]
         self.token_budget = token_budget
         self.share_trunk = share_trunk
@@ -76,9 +79,9 @@ class Family:
                 and self.per_residue_thresholds(mode),
                 'models': [{'model': residues, 'residues': self.runs[residues]['residues'],
                             'folds': self.runs[residues]['folds'], 'run': self.runs[residues]['run'],
-                            'threshold': self.runs[residues]['thresholds']['threshold'],
-                            'residue_thresholds': self.runs[residues]['thresholds'].get('residue_thresholds')
-                            if len(residues) > 1 else None}
+                            'fold_thresholds': self.runs[residues]['thresholds']['fold_thresholds'],
+                            'fold_residue_thresholds': self.runs[residues]['thresholds'].get(
+                                'fold_residue_thresholds') if len(residues) > 1 else None}
                            for residues in MODES[mode]]}
         return {'name': self.name, 'entry': self.meta['entry'], 'backbone': self.meta['args'].get('type'),
                 'synthetic': bool(self.meta.get('synthetic')), 'note': self.meta.get('note'),
@@ -90,7 +93,7 @@ class Family:
         Whether per-residue thresholds can be asked for: not when a joint model of the mode has none
         (its ensemble.json was tuned without the info file). Single-residue models have nothing to switch.
         """
-        return all('residue_thresholds' in self.runs[residues]['thresholds']
+        return all('fold_residue_thresholds' in self.runs[residues]['thresholds']
                    for residues in MODES[mode] if len(residues) > 1)
 
     def trunk_description(self):
@@ -173,8 +176,9 @@ class Family:
                 should_stop=None):
         """
         One row per candidate residue of `proteins` ({id: sequence}), in the order of the proteins and
-        by position: 1-based position, residue, mean probability, call, the threshold of the call and
-        the model (residue set) that scored it; with `members` also every fold's probability.
+        by position: 1-based position, residue, mean probability, the number of fold models voting
+        for it, the call (their majority) and the model (residue set) that scored it; with `members`
+        also every fold's probability.
         """
         if mode not in self.modes:
             raise ValueError(f'{self.name} has no {mode} mode')
@@ -219,9 +223,8 @@ class Family:
                                               columns=['logits', 'labels', 'sequence_indices', 'df_index'])
             stitched = stitch_chunk_predictions(frame, chunks)
             tuned = run['thresholds']
-            own = per_residue_thresholds and len(residues) > 1 and 'residue_thresholds' in tuned
+            own = per_residue_thresholds and len(residues) > 1 and 'fold_residue_thresholds' in tuned
             table = prediction_table(stitched, proteins, run['folds'], tuned, own, members)
-            table['threshold'] = table['residue'].map(tuned['residue_thresholds']) if own else tuned['threshold']
             table['model'] = residues
             tables.append(table)
         if not tables:
