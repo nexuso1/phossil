@@ -1,6 +1,14 @@
 // The server's input rules (parse_sequences in app.py), applied in the browser so that mistakes show
 // while typing. The server checks again; `limits` is what GET /api/models reports.
 
+// Line breaks and whitespace as Python sees them in ASCII text (str.splitlines, str.strip, str.split):
+// the server's parser is built on those, and they include control characters that JavaScript's \s and
+// a split on CR/LF leave alone.
+const LINE_BREAK = /\r\n|[\n\r\x0b\x0c\x1c-\x1e]/;
+const SPACE = '[\\t\\n\\x0b\\x0c\\r\\x1c-\\x1f ]';
+const SPACES = new RegExp(`${SPACE}+`, 'g'), EDGES = new RegExp(`^${SPACE}+|${SPACE}+$`, 'g');
+const strip = text => text.replace(EDGES, '');
+
 export function parseFasta(text, limits) {
   const errors = [];
   const proteins = [];
@@ -16,11 +24,11 @@ export function parseFasta(text, limits) {
   // eslint-disable-next-line no-control-regex
   if (/[^\x00-\x7f]/.test(text)) errors.push('The input has characters that are not ASCII.');
 
-  for (const raw of text.split(/\r\n|\r|\n/)) {
-    const line = raw.trim();
+  for (const raw of text.split(LINE_BREAK)) {
+    const line = strip(raw);
     if (!line) continue;
     if (line.startsWith('>')) {
-      const id = line.slice(1).trim().split(/\s+/)[0] || `sequence_${proteins.length + 1}`;
+      const id = strip(line.slice(1)).split(SPACES)[0] || `sequence_${proteins.length + 1}`;
       if (!idPattern.test(id)) {
         errors.push(`Sequence ids (the header up to the first space) can have letters, digits and _ . | : - `
           + `and at most 100 characters; got "${id.slice(0, 40)}".`);
@@ -33,9 +41,10 @@ export function parseFasta(text, limits) {
     } else {
       if (!current) {
         current = {id: 'sequence_1', parts: []};
+        seen.add(current.id);       // a later record may not take the name of the leading bare sequence
         proteins.push(current);
       }
-      current.parts.push(line.replace(/\s+/g, '').toUpperCase());
+      current.parts.push(line.replace(SPACES, '').toUpperCase());
     }
   }
 

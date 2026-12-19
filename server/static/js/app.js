@@ -1,23 +1,34 @@
 // Routing and the job page. Routes: #/ (predict), #/job/<id>[/<sequence id>], #/help.
 
-import {api, ApiError} from './api.js';
+import {api, apiBase, ApiError} from './api.js';
 import {forgetJob, initPredict, rememberRate, showPredict} from './predict.js';
 import {renderResult} from './result.js';
-import {clear, fmt} from './util.js';
+import {announce, clear, fmt} from './util.js';
 
 const TITLE = 'PhosFT – phosphorylation site prediction';
 let models = null;
 let watch = 0;                  // bumped on every route change; a poll of an older value stops
 let shown = null;               // {id, controller} of the result on screen
+let currentView = null;
 
 const el = id => document.getElementById(id);
 
 function showView(name) {
   for (const view of ['predict', 'job', 'help']) el(`view-${view}`).hidden = view !== name;
+  // Keyboard and screen-reader users land in the new view, not on a control that was just hidden
+  if (currentView && currentView !== name) el('main').focus({preventScroll: true});
+  currentView = name;
   for (const link of document.querySelectorAll('[data-nav]')) {
     if (link.dataset.nav === name) link.setAttribute('aria-current', 'page');
     else link.removeAttribute('aria-current');
   }
+}
+
+// Forgets the result on screen; its panels hold listeners that would keep it in memory
+function dropResult() {
+  shown?.controller.destroy();
+  shown = null;
+  clear(el('result'));
 }
 
 function jobPanel(name) {
@@ -39,19 +50,33 @@ async function showJob(id, proteinId) {
     document.title = 'Result – PhosFT';
     return;
   }
-  shown = null;
-  clear(el('result'));
+  dropResult();
   const token = watch;
   const progress = el('job-progress');
   progress.removeAttribute('value');
   el('job-title').textContent = 'Prediction';
   el('job-message').textContent = 'Asking the server…';
   el('job-detail').textContent = '';
+  el('job-error').hidden = true;
   jobPanel('job-status');
   el('job-cancel').onclick = async () => {
-    await api.remove(id).catch(() => {});
+    try {
+      await api.remove(id);
+    } catch (error) {
+      // 404: already gone. Anything else: the job is still on the server, so stay and say so
+      if (!(error instanceof ApiError && error.status === 404)) {
+        el('job-error').textContent = `The job was not cancelled: ${error.message}`;
+        el('job-error').hidden = false;
+        return;
+      }
+    }
     forgetJob(id);
     location.hash = '#/';
+  };
+  let announced = null;         // the last state read out; the visible text changes far more often
+  const say = (key, text) => {
+    if (key !== announced) announce(text);
+    announced = key;
   };
 
   const started = Date.now();
@@ -78,6 +103,7 @@ async function showJob(id, proteinId) {
       el('job-message').textContent = job.queue_position
         ? `Waiting: ${job.queue_position} ${job.queue_position === 1 ? 'job is' : 'jobs are'} ahead.` : 'Waiting to start.';
       el('job-detail').textContent = `${size}. This page can be closed; the address leads back to the job.`;
+      say('queued', el('job-message').textContent);
       document.title = `Waiting – PhosFT`;
     } else if (job.status === 'running') {
       // Before the first batch is done there is no progress to show (with --lazy the models load first)
@@ -87,25 +113,30 @@ async function showJob(id, proteinId) {
       el('job-detail').textContent = `${size} · ${fmt.duration(job.elapsed_seconds)} elapsed`
         + (job.eta_seconds != null ? ` · about ${fmt.duration(job.eta_seconds)} left` : '');
       document.title = `${Math.round(job.progress * 100)} % – PhosFT`;
+      const quarter = Math.floor(job.progress * 4) * 25;
+      say(`running ${quarter}`, quarter ? `Predicting: ${quarter} %` : 'Prediction started');
     } else if (job.status === 'done') {
       rememberRate(job);
       let result;
       try {
         result = await api.result(id);
       } catch (error) {
+        if (token !== watch) return;
         return problem('The result could not be loaded', error.message);
       }
       if (token !== watch) return;
       const controller = renderResult(el('result'), result, {jobId: id, ttl: models.limits.result_ttl_seconds,
         onDeleted: () => {
           forgetJob(id);
-          shown = null;
+          dropResult();
           location.hash = '#/';
         }});
       shown = {id, controller};
       jobPanel('result');
       controller.show(proteinId);
       document.title = `Result – PhosFT`;
+      announce('The result is ready.');
+      el('result').querySelector('h1')?.focus({preventScroll: true});
       return;
     } else {
       return problem('The prediction failed', job.error || 'The server could not complete this job.');
@@ -148,6 +179,8 @@ async function start() {
       + 'synthetic (a pretrained backbone with noise). Their predictions have no meaning.';
     banner.hidden = false;
   }
+  // With the frontend on another host than the API, the API's own pages are there too
+  if (apiBase) for (const link of document.querySelectorAll('a[href="docs"]')) link.href = `${apiBase}/docs`;
   initPredict(models);
   window.addEventListener('hashchange', route);
   route();

@@ -162,12 +162,19 @@ Notes:
 - A sequence id that is a UniProt accession (`P04637`, `sp|P04637|P53_HUMAN`, `P04637-2`) starts two
   lookups in the browser of the user. UniProt gives the known phosphorylation sites. AlphaFold DB gives
   the structure. The frontend uses them only if the sequence is identical to the submitted sequence.
-  The browser sends only the accession. The user can stop these lookups on the result page.
+  The browser sends only the accession. The user can stop these lookups with a switch on the form and
+  on the result page.
 - The known sites of an isoform are not shown, because UniProt gives the positions for the canonical
   sequence only.
 - The user can load a structure file (PDB or mmCIF) for any sequence. The file stays in the browser.
-  The frontend uses the chain whose residues agree with the sequence. If the numbers of the residues
-  have a constant difference from the positions, the frontend finds this difference.
+  The frontend uses the chain of which a minimum of 95 % of the residues agree with the sequence. Thus
+  a tag or some mutations are permitted. The residues that are different get no prediction. If the
+  numbers of the residues have a constant difference from the positions, the frontend finds this
+  difference.
+- The server sends the files with `Cache-Control: no-cache`. Thus the browser makes sure that each file
+  is current, and a user does not get old and new files together after an update.
+- `js/fasta.js` must give the same result as `parse_sequences` in `app.py`. If you change one, change
+  the other.
 - The content security policy in `index.html` permits scripts from the server only. It permits
   connections to the server, to `rest.uniprot.org` and to `alphafold.ebi.ac.uk`.
 - 3Dmol.js 3.0.0 writes a WebGL warning in the browser console when it draws a second structure in the

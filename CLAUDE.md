@@ -172,8 +172,8 @@ per sequence, a probability track (SVG), the annotated sequence, a sortable tabl
 probability view, which goes from the neutral grey to dark green (a checkbox switches it to the S/T/Y colours). For sequence ids
 that are UniProt accessions the *browser* asks UniProt (known phosphosites) and AlphaFold DB (model; isoform ids
 get the isoform's model), used only when the sequence is identical to the submitted one; any sequence can take a
-PDB/mmCIF file from the user instead (`matchChain` in `structure.js` finds the chain and a constant numbering
-offset). `fasta.js` repeats `parse_sequences` of `app.py`, so change both together. `index.html` carries a
+PDB/mmCIF file from the user instead (`matchChain` in `structure.js` takes the chain that agrees in ≥ 95 % of its
+residues at one constant numbering offset, so tags and a few mutations pass; differing residues get no prediction). `fasta.js` repeats `parse_sequences` of `app.py` down to Python's line breaks and whitespace, so change both together. `index.html` carries a
 content security policy that names the two external hosts. No automated frontend test: check by hand on the toy
 bundles (`python server/app.py --bundles server/tests/bundles --port 8765 --lazy`, also `.claude/launch.json`).
 

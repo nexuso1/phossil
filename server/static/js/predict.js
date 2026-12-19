@@ -123,7 +123,13 @@ async function readFile(file) {
       + `(at most ${fmt.int(models.limits.max_residues)} residues).`);
     return;
   }
-  setInput(await file.text());
+  try {
+    setInput(await file.text());
+  } catch {
+    // A folder, or a file the browser may not read
+    touched = true;
+    showFieldError(el('sequences'), `${file.name} could not be read.`);
+  }
 }
 
 async function fetchAccessions() {
@@ -196,9 +202,11 @@ function thresholdsText(mode) {
 
 function renderModes() {
   const family = models.families.find(candidate => candidate.name === selected('family'));
+  const chosen = selected('mode');
   const box = clear(el('mode-choices'));
   if (!family) return;
-  const preferred = store.get('mode', 'single');
+  // The mode already chosen stays when the model changes; the stored one is only the starting point
+  const preferred = chosen || store.get('mode', 'single');
   const initial = family.modes[preferred] ? preferred : Object.keys(family.modes)[0];
   for (const name of models.modes) {
     const mode = family.modes[name];
@@ -240,12 +248,13 @@ async function submit(event) {
   button.disabled = true;
   button.textContent = 'Submitting…';
   const family = selected('family'), mode = selected('mode');
+  // Read now: the box may change while the request is under way
+  const sequences = el('sequences').value, proteins = currentInput().proteins;
   try {
-    const job = await api.submit({sequences: el('sequences').value, family, mode,
+    const job = await api.submit({sequences, family, mode,
       per_residue_thresholds: el('per-residue-thresholds').checked, members: el('members').checked});
     store.set('family', family);
     store.set('mode', mode);
-    const proteins = currentInput().proteins;
     rememberJob(job, proteins.length === 1 ? proteins[0].id : `${proteins[0].id} + ${proteins.length - 1}`);
     location.hash = `#/job/${job.id}`;
   } catch (error) {
@@ -318,6 +327,7 @@ export function initPredict(serverModels) {
       fetchAccessions();
     }
   });
+  el('lookups').addEventListener('change', event => store.set('lookups', event.target.checked));
   el('family-choices').addEventListener('change', renderModes);
   el('mode-choices').addEventListener('change', updateOptions);
   el('predict-form').addEventListener('submit', submit);
@@ -336,6 +346,7 @@ export function initPredict(serverModels) {
 }
 
 export function showPredict() {
+  el('lookups').checked = store.get('lookups', true);       // the result page has the same switch
   renderRecent();
   renderServer();
   updateEstimate();

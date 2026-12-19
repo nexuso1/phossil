@@ -88,6 +88,18 @@ class Settings:
         return settings
 
 
+class Frontend(StaticFiles):
+    """
+    The frontend's files, revalidated on every use (they carry an ETag, so that is a cheap 304). Without
+    the header a browser may reuse files for a while by its own guess, and after an update run old
+    modules together with new ones.
+    """
+    async def get_response(self, path, scope):
+        response = await super().get_response(path, scope)
+        response.headers['Cache-Control'] = 'no-cache'
+        return response
+
+
 class JobRequest(BaseModel):
     sequences: str = Field(description='Proteins as FASTA, or one bare sequence. Any length; proteins longer '
                                        'than 1022 residues are predicted in overlapping chunks.')
@@ -402,7 +414,7 @@ def create_app(settings=None):
     if settings.static:
         if not os.path.isfile(os.path.join(settings.static, 'index.html')):
             raise SystemExit(f'No index.html in the frontend directory {settings.static}.')
-        app.mount('/', StaticFiles(directory=settings.static, html=True), name='frontend')
+        app.mount('/', Frontend(directory=settings.static, html=True), name='frontend')
 
     return app
 

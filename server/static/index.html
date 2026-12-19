@@ -85,6 +85,10 @@
               downloads</span></span></label>
         </details>
 
+        <label class="check field"><input type="checkbox" id="lookups" checked>
+          <span>Look up known sites and structures <span class="hint">for sequence ids that are UniProt accessions, the
+            result page asks UniProt and AlphaFold DB; your browser sends them the accession only</span></span></label>
+
         <p id="submit-error" class="banner error" role="alert" hidden></p>
         <div class="submit-row">
           <button type="submit" class="primary" id="submit">Predict</button>
@@ -110,9 +114,10 @@
   <section id="view-job" hidden>
     <div id="job-status" class="job-status" hidden>
       <h1 id="job-title">Job</h1>
-      <p id="job-message" role="status"></p>
+      <p id="job-message"></p>
       <progress id="job-progress" aria-labelledby="job-message"></progress>
       <p id="job-detail" class="hint"></p>
+      <p id="job-error" class="banner error" role="alert" hidden></p>
       <p><button type="button" id="job-cancel">Cancel job</button> <a href="#/">New prediction</a></p>
     </div>
     <div id="job-problem" class="job-status" hidden>

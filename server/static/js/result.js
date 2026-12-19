@@ -43,12 +43,22 @@ export function renderResult(root, result, {jobId, ttl, onDeleted}) {
   const hasAccessions = views.some(view => view.accession);
   const remove = h('button', {type: 'button', onclick: async () => {
     if (!confirm('Delete this result from the server? It cannot be restored.')) return;
-    await api.remove(jobId).catch(() => {});
+    try {
+      await api.remove(jobId);
+    } catch (error) {
+      // 404: already gone. Anything else: the result is still on the server, so stay and say so
+      if (error.status !== 404) {
+        failure.textContent = `The result was not deleted: ${error.message}`;
+        failure.hidden = false;
+        return;
+      }
+    }
     onDeleted();
   }}, 'Delete result');
+  const failure = h('p', {class: 'banner error', role: 'alert', hidden: true});
   const head = h('div', {class: 'result-head'},
     h('div', null,
-      h('h1', null, 'Predicted phosphorylation sites'),
+      h('h1', {tabIndex: -1}, 'Predicted phosphorylation sites'),
       h('p', {class: 'result-summary'},
         `${fmt.int(result.called)}/${fmt.int(result.candidates)} sites pass optimal thresholds · `
         + `${fmt.int(views.length)} ${views.length === 1 ? 'sequence' : 'sequences'} · model ${job.family}, `
@@ -86,7 +96,7 @@ export function renderResult(root, result, {jobId, ttl, onDeleted}) {
     onPlddt: values => track?.setPlddt(values),
     lookups,
   });
-  clear(root).append(head, options,
+  clear(root).append(head, failure, options,
     h('div', {class: `result-grid${views.length < 2 ? ' single' : ''}`}, sidebar, main, structureBox));
 
   // ------------------------------------------------------------------ lookups
@@ -309,5 +319,11 @@ export function renderResult(root, result, {jobId, ttl, onDeleted}) {
   }
 
   if (lookups()) lookUp();
-  return {show};
+  return {
+    show,
+    destroy() {
+      track?.destroy();
+      structure.destroy();
+    },
+  };
 }

@@ -34,12 +34,16 @@ function mix(from, to, amount) {
   return '#' + a.map((value, i) => Math.round(value + (b[i] - value) * amount).toString(16).padStart(2, '0')).join('');
 }
 
-// Which chain of a structure is this protein, and how its residue numbers map to positions: the
-// numbering as it is when every residue agrees, else the offset at which the chain's residues do.
-function matchChain(atoms, sequence) {
+// Which chain of a structure is this protein, and how its residue numbers map to positions. A chain is
+// taken when at least MIN_IDENTITY of its residues agree with the sequence at one constant shift of the
+// numbering, so that an expression tag or a few mutations do not rule a structure out; the residues
+// that disagree are left out of `ok` and get no prediction. The shift is tried as 0 and as wherever
+// short stretches from along the chain occur in the sequence.
+const MIN_IDENTITY = 0.95, WINDOW = 8;
+export function matchChain(atoms, sequence) {
   const chains = new Map();
   for (const atom of atoms) {
-    if (atom.atom !== 'CA' || !(atom.resn in THREE_TO_ONE)) continue;
+    if (atom.atom !== 'CA' || !(atom.resn in THREE_TO_ONE) || !Number.isInteger(atom.resi)) continue;
     if (!chains.has(atom.chain)) chains.set(atom.chain, new Map());
     chains.get(atom.chain).set(atom.resi, THREE_TO_ONE[atom.resn]);
   }
@@ -48,16 +52,17 @@ function matchChain(atoms, sequence) {
     if (residues.size < 5) continue;
     const numbers = [...residues.keys()].sort((a, b) => a - b);
     const offsets = new Set([0]);
-    // A numbering that is shifted throughout: place the first residues by their sequence
-    const head = numbers.slice(0, 12);
-    if (head[head.length - 1] - head[0] === head.length - 1) {
-      const fragment = head.map(number => residues.get(number)).join('');
-      for (let at = sequence.indexOf(fragment); at !== -1; at = sequence.indexOf(fragment, at + 1)) offsets.add(at + 1 - head[0]);
+    const last = Math.max(0, numbers.length - WINDOW);
+    for (const start of new Set([0, 0.2, 0.4, 0.6, 0.8, 1].map(share => Math.round(share * last)))) {
+      const stretch = numbers.slice(start, start + WINDOW);
+      if (stretch.length < 5 || stretch[stretch.length - 1] - stretch[0] !== stretch.length - 1) continue;   // a gap
+      const fragment = stretch.map(number => residues.get(number)).join('');
+      for (let at = sequence.indexOf(fragment); at !== -1; at = sequence.indexOf(fragment, at + 1)) offsets.add(at + 1 - stretch[0]);
     }
     for (const offset of offsets) {
-      const matches = numbers.filter(number => sequence[number + offset - 1] === residues.get(number)).length;
-      if (matches === numbers.length && (!best || numbers.length > best.residues)) {
-        best = {chain, offset, residues: numbers.length};
+      const ok = new Set(numbers.filter(number => sequence[number + offset - 1] === residues.get(number)));
+      if (ok.size >= MIN_IDENTITY * numbers.length && (!best || ok.size > best.ok.size)) {
+        best = {chain, offset, residues: numbers.length, ok};
       }
     }
   }
@@ -69,6 +74,9 @@ export function createStructurePanel(container, {onSelect, onPlddt, lookups}) {
   let viewer = null, view = null, generation = 0, match = null, source = null, mode = 'calls';
   let residueColours = false;     // the probability view in S/T/Y hues instead of its one scale
   let hoverLabel = null, selection = null, selectedPosition = null, siteAt = new Map();
+  const listeners = new AbortController();
+  // The sequence position of an atom; null for other chains and for residues that differ from the sequence
+  const positionOf = atom => match && atom.chain === match.chain && match.ok.has(atom.resi) ? atom.resi + match.offset : null;
 
   // Never display:none -- WebGL cannot draw into a canvas without a size; `empty` only makes it low
   const canvas = h('div', {class: 'viewer empty'});
@@ -171,7 +179,7 @@ export function createStructurePanel(container, {onSelect, onPlddt, lookups}) {
     if (!match) {
       reset3D();
       return say(origin.kind === 'file'
-        ? `No chain of ${origin.name} has the residues of ${view.id} at matching positions, so the predictions cannot be placed on it.`
+        ? `No chain of ${origin.name} agrees with ${view.id} in at least 95 % of its residues, so the predictions cannot be placed on it.`
         : 'The AlphaFold DB model does not match this sequence.');
     }
     source = origin;
@@ -189,19 +197,21 @@ export function createStructurePanel(container, {onSelect, onPlddt, lookups}) {
         ` (version ${origin.version}, mean pLDDT ${Number(origin.meanPlddt).toFixed(0)}). A prediction, not an experiment.`);
       // B-factors of AlphaFold models are the per-residue confidence
       const plddt = new Array(view.length).fill(null);
-      for (const atom of atoms) if (atom.atom === 'CA' && atom.chain === match.chain) plddt[atom.resi + match.offset - 1] = atom.b;
+      for (const atom of atoms) if (atom.atom === 'CA' && positionOf(atom) != null) plddt[positionOf(atom) - 1] = atom.b;
       onPlddt(plddt);
     } else {
-      const covered = match.residues < view.length ? `, covering ${match.residues} of ${view.length} residues` : '';
+      const differ = match.residues - match.ok.size;
+      const covered = match.ok.size < view.length ? `, covering ${match.ok.size} of ${view.length} residues` : '';
       caption.append(`${origin.name}, chain ${match.chain || '(unnamed)'}${covered}`
-        + `${match.offset ? `; its numbering is shifted by ${-match.offset}` : ''}.`);
+        + `${match.offset ? `; its numbering is shifted by ${-match.offset}` : ''}.`
+        + (differ ? ` ${differ} ${differ === 1 ? 'residue differs' : 'residues differ'} from the sequence (a tag or `
+          + 'mutations) and carry no prediction.' : ''));
     }
 
-    const position = atom => atom.chain === match.chain ? atom.resi + match.offset : null;
     viewer.setHoverable({}, true, atom => {
       if (hoverLabel) viewer.removeLabel(hoverLabel);
-      const at = position(atom), site = siteAt.get(at);
-      const text = at == null ? `${atom.resn} ${atom.resi}, chain ${atom.chain}`
+      const at = positionOf(atom), site = siteAt.get(at);
+      const text = at == null ? `${atom.resn} ${atom.resi}, chain ${atom.chain || '(unnamed)'}`
         : `${THREE_TO_ONE[atom.resn] || atom.resn}${at}${site ? ` · ${site.probability.toFixed(3)}${site.called ? ' called' : ''}` : ''}`;
       hoverLabel = viewer.addLabel(text, {position: {x: atom.x, y: atom.y, z: atom.z}, fontSize: 12,
         fontColor: 'white', backgroundColor: 'black', backgroundOpacity: 0.8, inFront: true});
@@ -210,7 +220,7 @@ export function createStructurePanel(container, {onSelect, onPlddt, lookups}) {
       hoverLabel = null;
     });
     viewer.setClickable({}, true, atom => {
-      const at = position(atom);
+      const at = positionOf(atom);
       if (at != null && siteAt.has(at)) onSelect(at);
     });
     paint();
@@ -226,7 +236,7 @@ export function createStructurePanel(container, {onSelect, onPlddt, lookups}) {
     const colour = atom => {
       if (atom.chain !== match.chain) return base;
       if (mode === 'plddt') return PLDDT_COLORS[plddtClass(atom.b)];
-      const site = siteAt.get(atom.resi + match.offset);
+      const site = siteAt.get(positionOf(atom));
       if (!site) return base;
       if (mode === 'calls') return site.called ? hue[site.residue] : base;
       // Probability, 0 to 1, from the neutral colour of the rest of the protein: to one green for every
@@ -237,10 +247,11 @@ export function createStructurePanel(container, {onSelect, onPlddt, lookups}) {
     viewer.setBackgroundColor(cssColor('--surface-2'));
     viewer.setStyle({}, {cartoon: {colorfunc: colour, opacity: 0.35}});
     viewer.setStyle({chain: match.chain}, {cartoon: {colorfunc: colour}});
-    const calledNumbers = view.sites.filter(site => site.called).map(site => site.position - match.offset);
+    const calledNumbers = view.sites.filter(site => site.called).map(site => site.position - match.offset)
+      .filter(number => match.ok.has(number));
     if (calledNumbers.length) {
       // The markers of called sites follow the view, except on pLDDT, where they keep the residue's colour
-      const siteColour = mode === 'probability' ? colour : atom => hue[siteAt.get(atom.resi + match.offset)?.residue] || base;
+      const siteColour = mode === 'probability' ? colour : atom => hue[siteAt.get(positionOf(atom))?.residue] || base;
       viewer.addStyle({chain: match.chain, resi: calledNumbers, not: {atom: ['N', 'C', 'O']}}, {stick: {radius: 0.18, colorfunc: siteColour}});
       viewer.addStyle({chain: match.chain, resi: calledNumbers, atom: Object.values(ACCEPTOR)}, {sphere: {radius: 1.25, colorfunc: siteColour}});
     }
@@ -273,7 +284,7 @@ export function createStructurePanel(container, {onSelect, onPlddt, lookups}) {
       selection = null;
     }
     const site = siteAt.get(at);
-    const residue = viewer.selectedAtoms({chain: match.chain, resi: at - match.offset});
+    const residue = match.ok.has(at - match.offset) ? viewer.selectedAtoms({chain: match.chain, resi: at - match.offset}) : [];
     if (site && residue.length) {
       const anchor = residue.find(atom => atom.atom === ACCEPTOR[site.residue]) || residue.find(atom => atom.atom === 'CA') || residue[0];
       const centre = {x: anchor.x, y: anchor.y, z: anchor.z};
@@ -288,8 +299,9 @@ export function createStructurePanel(container, {onSelect, onPlddt, lookups}) {
   }
 
   // The colours are read from the CSS, so follow the system theme
-  matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => paint());
-  new ResizeObserver(() => viewer?.resize()).observe(canvas);
+  matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => paint(), {signal: listeners.signal});
+  const resizes = new ResizeObserver(() => viewer?.resize());
+  resizes.observe(canvas);
 
   return {
     setProtein(next) {
@@ -305,6 +317,14 @@ export function createStructurePanel(container, {onSelect, onPlddt, lookups}) {
     select(position) {
       selectedPosition = position;
       highlight(position);
+    },
+    // The media query list outlives the page's elements: without this every result opened would stay in memory
+    destroy() {
+      generation++;
+      listeners.abort();
+      resizes.disconnect();
+      viewer?.destroy?.();
+      viewer = match = null;
     },
   };
 }

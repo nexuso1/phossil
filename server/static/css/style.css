@@ -93,7 +93,7 @@ code { font-family: var(--mono); font-size: .9em; }
 .site-header nav a[aria-current] { color: var(--text-primary); box-shadow: 0 2px 0 var(--accent); }
 
 main { max-width: 1560px; margin: 0 auto; padding: 20px 24px 48px; }
-main:focus { outline: none; }
+main:focus, .result-head h1:focus { outline: none; }
 
 .banner { margin: 0; padding: 8px 24px; font-size: .9rem; }
 .banner.warning { background: var(--warning-surface); border-bottom: 1px solid var(--warning-border); }

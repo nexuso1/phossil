@@ -1,6 +1,6 @@
 // The server's HTTP API (server/README.md).
 
-const base = (document.querySelector('meta[name="api-base"]')?.content || '').replace(/\/+$/, '');
+export const apiBase = (document.querySelector('meta[name="api-base"]')?.content || '').replace(/\/+$/, '');
 
 export class ApiError extends Error {
   constructor(status, message) {
@@ -12,7 +12,7 @@ export class ApiError extends Error {
 async function request(path, options) {
   let response;
   try {
-    response = await fetch(`${base}${path}`, options);
+    response = await fetch(`${apiBase}${path}`, options);
   } catch {
     throw new ApiError(0, 'The server cannot be reached.');
   }
@@ -34,5 +34,5 @@ export const api = {
   job: id => request(`/api/jobs/${encodeURIComponent(id)}`),
   result: id => request(`/api/jobs/${encodeURIComponent(id)}/result`),
   remove: id => request(`/api/jobs/${encodeURIComponent(id)}`, {method: 'DELETE'}),
-  resultUrl: (id, format) => `${base}/api/jobs/${encodeURIComponent(id)}/result?format=${format}`,
+  resultUrl: (id, format) => `${apiBase}/api/jobs/${encodeURIComponent(id)}/result?format=${format}`,
 };
