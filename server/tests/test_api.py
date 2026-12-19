@@ -20,7 +20,7 @@ with TestClient(app) as c:
     bad({'sequences': ''}, 400); bad({'sequences': '>a\nMK1\n'}, 400); bad({'sequences': '>a\nMKS\n>a\nMKT'}, 400)
     bad({'sequences': '><b>x</b>\nMKS'}, 400); bad({'sequences': '>a\nMK\u00df'}, 400); bad({'sequences': '>' + 'a' * 101 + '\nMKS'}, 400)
     bad({'sequences': 'MKS', 'family': 'nope'}, 400); bad({'sequences': 'MKS', 'mode': 'x'}, 422)
-    bad({'sequences': 'M' * 5000}, 400); bad({'sequences': '>a\nM\n>b\nM\n>c\nM\n>d\nM'}, 400); bad({'sequences': 'M' * 50000}, 400)
+    bad({'sequences': 'M' * 5000}, 400); bad({'sequences': '>a\nM\n>b\nM\n>c\nM\n>d\nM'}, 400); bad({'sequences': 'M' * 50000}, 413)
     seqs = '>p1 desc\nMSDVAIVKEGWLHKRGEYIKTWRPRYFLLKNDGTFIGYKERPQDVDQREAPLNNFSVAQ\nCQLMKTERPRPNTFIIRCLQ*\n>p2\nMAAGG\n>p3\n' + 'MSTYAKLE' * 150
     ids = {}
     for mode in ['single', 'st_y']:

@@ -181,6 +181,12 @@ async function start() {
   }
   // With the frontend on another host than the API, the API's own pages are there too
   if (apiBase) for (const link of document.querySelectorAll('a[href="docs"]')) link.href = `${apiBase}/docs`;
+  if (models.docs === false) {
+    // The server does not serve its API pages (--no_docs); the API itself is still there
+    el('api-link').hidden = true;
+    el('api-help').textContent = 'The same predictions are available over HTTP with the same sign-in; ask the '
+      + 'operator of this server for the description.';
+  }
   initPredict(models);
   window.addEventListener('hashchange', route);
   route();

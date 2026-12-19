@@ -30,6 +30,7 @@ for the meaning of the thresholds.
 | `predictor.py` | Loads one family as one ensemble and makes the predictions. |
 | `app.py` | Contains the FastAPI application and the job queue. |
 | `benchmark.py` | Measures the prediction time. |
+| `access.py` | Contains the accounts and the access checks. It is also the command to add and remove accounts. |
 | `static/` | Contains the web frontend. |
 | `tests/` | Contains the test data and the test scripts. |
 
@@ -119,17 +120,98 @@ python server/app.py --bundles bundles --port 8000
 | `--token_budget` | 2048 | The maximum number of tokens in one batch. |
 | `--cors_origins` | None | The origins of the frontend, if the frontend is on a different host. |
 | `--static` | `server/static` | The directory of the frontend. With `--static ''`, the server gives only the API. |
+| `--users` | None | The file with the accounts. With this option, each request must have a sign-in. |
+| `--max_user_jobs` | 3 | The maximum number of jobs that wait or run for one account. |
+| `--no_docs` | Off | Do not give `/docs`, `/redoc` and `/openapi.json`. |
+| `--client_ip_header` | None | The header in which a proxy gives the address of the client, for example `CF-Connecting-IP`. |
 
 You can also start the server with `uvicorn --app-dir server app:app`. The server then reads the same
 settings from environment variables with the names `PHOSSIL_<OPTION>`, for example `PHOSSIL_BUNDLES`.
 
 **Safety of operation:**
 
-- The server has no authentication. The queue limit is the only rate limit. Put a reverse proxy
-  before the server.
-- Set a limit for the request body in the proxy. The server refuses an input that is too long, but
-  only after it reads the full request. `limits.max_characters` in `/api/models` gives the limit.
+- Without `--users`, the server has no authentication. Use it without `--users` only on your own
+  computer (`--host 127.0.0.1`, the default). For all other uses, refer to
+  [Access from the internet](#access-from-the-internet).
+- The server always refuses a request body that is larger than the maximum input (`413`). It also
+  refuses a `POST` or a `DELETE` that a browser sends from a different website (`403`).
 - The results are only in memory. If the server starts again, all jobs are lost.
+
+## Access from the internet
+
+The server can stay on a local computer and be available to a small number of persons. For this, the
+server needs accounts and a tunnel with HTTPS.
+
+### 1. Make the accounts
+
+Each person gets one account. The file `server/users.txt` (not in git) contains the names and the
+hashes of the passwords (scrypt, with a salt). It does not contain the passwords.
+
+```bash
+python server/access.py add alice
+```
+
+The command asks for a password (a minimum of 12 characters). With `--generate`, the command makes a
+random password and shows it one time. Send the password to the person through a private channel.
+
+| Command | Function |
+|---|---|
+| `python server/access.py add <name>` | Adds an account. For an existing account, it changes the password. |
+| `python server/access.py remove <name>` | Removes an account. |
+| `python server/access.py list` | Shows the names of the accounts. |
+
+The server reads the file again when the file changes. Thus it is not necessary to start the server
+again.
+
+### 2. Start the server with the access checks
+
+```bash
+python server/app.py --bundles bundles --port 8000 --users server/users.txt --no_docs --client_ip_header CF-Connecting-IP
+```
+
+- Keep `--host 127.0.0.1` (the default). Then only the tunnel on the same computer can connect.
+- `--users`: the browser asks for the name and the password one time (HTTP Basic authentication).
+  This applies to the website, to the API and to scripts (`curl -u <name> ...`). If the file is absent
+  or empty, the server does not start.
+- `--no_docs`: the pages `/docs` and `/redoc` get their scripts from a public CDN. These scripts
+  would run on the same address as the website.
+- `--client_ip_header CF-Connecting-IP`: behind a tunnel, all connections come from the local
+  computer. Cloudflare puts the address of the client in this header. The server uses the address to
+  count the incorrect sign-ins. Use this option only if the tunnel is the only path to the server,
+  because a client that connects directly can write this header itself.
+
+### 3. Start the tunnel
+
+```bash
+cloudflared tunnel --url http://127.0.0.1:8000
+```
+
+`cloudflared` shows an address of the form `https://<random words>.trycloudflare.com`. Send this
+address to the persons who have an account. The address changes each time that the tunnel starts.
+Cloudflare gives no guarantee for the availability of these quick tunnels. The data go through
+Cloudflare, which decrypts them between the browser and the tunnel.
+
+### What the access checks do
+
+| Check | Effect |
+|---|---|
+| Sign-in | Without a correct name and password, each address gives `401`. This includes the website and its files. |
+| Incorrect sign-ins | After 10 incorrect sign-ins in 10 minutes from one client address, that address gets `429`. After 200 from all addresses, each new sign-in gets `429`. A person who is signed in can continue. |
+| Requests from other websites | A browser adds the name and the password to each request automatically. Thus the server refuses a `POST` or a `DELETE` that comes from a different website (`403`). |
+| Size of the request | The server counts the body while it reads it and stops at the limit (`413`). |
+| Jobs for each account | One account can have a maximum of 3 jobs that wait or run (`429`). Thus one person cannot fill the queue. |
+| Headers | Each reply has headers against content sniffing, against frames, and against referrers. Replies of the API are not put in a cache. With HTTPS, the reply also has `Strict-Transport-Security`. |
+| Log | The server writes each incorrect sign-in and each job with the account name. |
+
+Limits of this protection:
+
+- HTTP Basic authentication sends the password with each request. It is safe only with HTTPS. Do not
+  give `--host 0.0.0.0` together with accounts on a network that you do not trust.
+- There is no sign-out. The browser keeps the sign-in until it closes.
+- A person with an account can read each result of which the person knows the address. Thus persons
+  can send results to each other. The address of a result is not a secret from the other accounts.
+- The counter of incorrect sign-ins is in memory. It starts again from zero when the server starts.
+- `tests/test_security.py` does a test of these checks.
 
 ## Frontend
 
@@ -289,7 +371,11 @@ The TSV table has one row for each candidate residue. Its columns are `id`, `pos
 | `400` | The input is incorrect, a limit is exceeded, or the family or mode is not available. | A text message. |
 | `422` | The request body is incorrect. | A list from FastAPI. |
 | `404` | The job does not exist. Possibly the server deleted it. | A text message. |
+| `401` | The sign-in is absent or incorrect (only with `--users`). | A text message. |
+| `403` | A browser sent the request from a different website. | A text message. |
 | `409` | The job is not completed, thus there is no result. | A text message. |
+| `413` | The request body is larger than the maximum input. | A text message. |
+| `429` | The account has too many jobs, or there were too many incorrect sign-ins. | A text message. |
 | `503` | The queue is full, or the family is defective. | A text message. |
 
 If a job fails, the status shows only that it failed. The server log shows the cause.
@@ -362,3 +448,4 @@ Do the tests from `server/tests/`:
 | `test_predictions.py` | Compares the server predictions with those of `model/ensemble_predict.py`. It does this for the two families and all modes, with long proteins included. Approximately 3 minutes. |
 | `test_api.py [<bundles> <family>]` | Does a test of the API: input errors, the queue limit, cancellation, JSON and TSV results. It needs `httpx`. |
 | `test_mixed_bundle.py` | Makes sure that the server correctly loads a bundle in which the fold models contain different tensors. |
+| `test_security.py` | Does a test of the access checks: sign-in, incorrect sign-ins, requests from other websites, the size limit, the job limit for each account, the headers. |

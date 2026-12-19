@@ -158,6 +158,14 @@ repeats on loading), refusing runs whose model arguments differ. `predictor.py` 
 family members of one `Ensemble` (`member_logits(members=...)`), so the frozen trunk runs once per batch across
 residue sets too. `app.py` is the FastAPI job queue (one process, one worker thread, jobs in memory); it also serves the frontend
 at `/` (`--static`, default `server/static`; `''` for the API only).
+`access.py` is the access control for a server reached from outside (`README.md`, "Access from the internet"): `--users
+<file>` turns on personal accounts (HTTP Basic; scrypt hashes in `server/users.txt`, untracked, managed with `python
+server/access.py add|remove|list`, reread when it changes; a missing or empty file stops the server), and the `Guard` ASGI
+middleware wraps everything, the frontend's files and `/docs` included: sign-in with a limit on failed attempts, refusal of
+POST/DELETE from other sites (Basic credentials are ambient), a body limit enforced while reading (413), security headers.
+`--max_user_jobs` (3) caps a user's active jobs, `--no_docs` drops the CDN-backed API pages, `--client_ip_header` names the
+proxy's client-address header. Exposure is a tunnel to the loopback port (`cloudflared tunnel --url ...`), never `--host
+0.0.0.0`. `tests/test_security.py` checks all of it.
 `benchmark.py` times it: ESM2 650M on an 8-core laptop CPU, seconds per 1022-residue chunk for single / st_y /
 sty: finetuning 7.3 / 6.1 / 4.8, LoRA 52.1 / 39.1 / 16.9 (~0.11 s per layer pass either way).
 **No release runs exist yet**, so `bundles/` (untracked) holds `--synthetic` bundles (pretrained backbone plus

@@ -18,3 +18,5 @@ server/tests/log_*.txt
 server/tests/ref_*.tsv
 server/tests/test.fasta
 server/__pycache__
+server/users.txt
+server/users.txt.tmp

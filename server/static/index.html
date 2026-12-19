@@ -4,6 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
+<!-- The lookups at UniProt and AlphaFold DB are not told which server asks -->
+<meta name="referrer" content="no-referrer">
 <!-- Scripts and styles come from this server only. The page itself contacts two other hosts, and only
      for sequence ids that are UniProt accessions: UniProt (sequences, known sites) and AlphaFold DB
      (structures). A frontend hosted apart from the API needs the API's origin added to connect-src. -->
@@ -196,7 +198,7 @@
       result page is the only key to it: anyone with the link can see the result, nobody else can.</p>
 
     <h2>Programmatic access</h2>
-    <p>The same predictions are available over HTTP; see the <a href="docs">API description</a>.</p>
+    <p id="api-help">The same predictions are available over HTTP; see the <a href="docs">API description</a>.</p>
   </section>
 </main>
 

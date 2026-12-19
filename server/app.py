@@ -37,12 +37,13 @@ from dataclasses import dataclass, field
 from typing import Literal, Optional
 
 import torch
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+from access import USER_KEY, Guard, Users
 from predictor import MODES, Cancelled, Family, find_bundles
 
 # What the ESM tokenizers know: the 20 amino acids plus X, B, Z (ambiguous), U and O
@@ -67,6 +68,11 @@ class Settings:
     result_ttl: float = 24 * 3600
     cors_origins: list = field(default_factory=list)
     static: Optional[str] = STATIC_DIR  # the frontend's directory; empty serves the API only
+    # Access control (access.py), for a server that is reachable from outside this machine
+    users: Optional[str] = None         # users file; with it every request needs a sign-in
+    max_user_jobs: int = 3              # jobs waiting or running per signed-in user
+    docs: bool = True                   # /docs, /redoc and /openapi.json (their pages load scripts from a CDN)
+    client_ip_header: Optional[str] = None  # header a trusted proxy puts the client's address in
 
     @classmethod
     def from_env(cls):
@@ -78,9 +84,10 @@ class Settings:
                 continue
             if name == 'cors_origins':
                 value = [origin for origin in value.split(',') if origin]
-            elif name == 'lazy':
+            elif name in ('lazy', 'docs'):
                 value = value.lower() in ('1', 'true', 'yes')
-            elif name in ('threads', 'token_budget', 'max_proteins', 'max_residues', 'max_queue', 'max_results'):
+            elif name in ('threads', 'token_budget', 'max_proteins', 'max_residues', 'max_queue', 'max_results',
+                          'max_user_jobs'):
                 value = int(value)
             elif name == 'result_ttl':
                 value = float(value)
@@ -167,8 +174,9 @@ def max_input_characters(settings):
 
 
 class Job:
-    def __init__(self, request, family, proteins):
+    def __init__(self, request, family, proteins, owner=None):
         self.id = uuid.uuid4().hex
+        self.owner = owner              # the signed-in user, when the server has accounts
         self.request = request
         self.family = family
         self.proteins = proteins
@@ -223,6 +231,11 @@ class JobQueue:
             self._forget_old()
             if len(self.active()) >= self.settings.max_queue:
                 raise HTTPException(503, 'The server is busy, try again later.')
+            # One person cannot fill the queue for everybody else
+            mine = sum(1 for other in self.active() if other.owner == job.owner) if job.owner is not None else 0
+            if mine >= self.settings.max_user_jobs:
+                raise HTTPException(429, f'You already have {mine} jobs waiting or running; wait for one to '
+                                         'finish, or cancel it.')
             self.jobs[job.id] = job
         self.pending.put(job)
         return job
@@ -334,6 +347,13 @@ def create_app(settings=None):
     if default_family not in families:
         raise SystemExit(f'The default family {default_family} is not among {sorted(families)}.')
     jobs = JobQueue(settings)
+    users = None
+    if settings.users:
+        try:
+            users = Users(settings.users)
+        except (OSError, ValueError) as error:
+            # Never fall back to an open server when accounts were asked for
+            raise SystemExit(f'The users file cannot be used: {error}')
 
     @asynccontextmanager
     async def lifespan(app):
@@ -347,11 +367,17 @@ def create_app(settings=None):
         jobs.stop()
 
     app = FastAPI(title='Phosphorylation site prediction', lifespan=lifespan,
-                  description='Ensemble prediction of S/T/Y phosphorylation sites with ESM2-based models.')
+                  description='Ensemble prediction of S/T/Y phosphorylation sites with ESM2-based models.',
+                  docs_url='/docs' if settings.docs else None, redoc_url='/redoc' if settings.docs else None,
+                  openapi_url='/openapi.json' if settings.docs else None)
     app.state.settings, app.state.families, app.state.jobs = settings, families, jobs
     if settings.cors_origins:
         app.add_middleware(CORSMiddleware, allow_origins=settings.cors_origins, allow_methods=['*'],
                            allow_headers=['*'])
+    # Added last, so outermost: nothing of the API, the frontend or /docs is reached before its checks.
+    # A JSON body is at most twice the input's characters (escaped line breaks) plus the other fields.
+    app.add_middleware(Guard, users=users, max_body=2 * max_input_characters(settings) + 4096,
+                       client_ip_header=settings.client_ip_header, allowed_origins=settings.cors_origins)
 
     @app.get('/api/health')
     def health():
@@ -365,13 +391,13 @@ def create_app(settings=None):
     def models():
         return {'default_family': default_family,
                 'families': [family.describe() for family in families.values()],
-                'modes': list(MODES),
+                'modes': list(MODES), 'docs': settings.docs,
                 'limits': {'max_proteins': settings.max_proteins, 'max_residues': settings.max_residues,
                            'max_characters': max_input_characters(settings), 'id_pattern': ID_PATTERN.pattern,
                            'result_ttl_seconds': settings.result_ttl, 'residues': ''.join(sorted(RESIDUES))}}
 
     @app.post('/api/jobs', status_code=202)
-    def submit(request: JobRequest):
+    def submit(request: JobRequest, http: Request):
         family = families.get(request.family or default_family)
         if family is None:
             raise HTTPException(400, f'Unknown family; available: {", ".join(families)}.')
@@ -386,7 +412,10 @@ def create_app(settings=None):
             proteins = parse_sequences(request.sequences, settings)
         except InputError as error:
             raise HTTPException(400, str(error))
-        job = jobs.submit(Job(request, family, proteins))
+        job = jobs.submit(Job(request, family, proteins, owner=http.scope.get(USER_KEY)))
+        if job.owner is not None:
+            print(f'{time.strftime("%Y-%m-%d %H:%M:%S")} job {job.id[:8]} by {job.owner}: {len(proteins)} sequences, '
+                  f'{sum(map(len, proteins.values()))} residues, {family.name} {request.mode}')
         return job.describe(jobs.position(job))
 
     @app.get('/api/jobs/{job_id}')
@@ -439,9 +468,21 @@ def main():
     parser.add_argument('--cors_origins', nargs='*', default=[], help='Origins of the frontend, if elsewhere.')
     parser.add_argument('--static', default=defaults.static,
                         help='Directory of the frontend, served at /. An empty string serves the API only.')
+    parser.add_argument('--users', default=None,
+                        help='Users file (access.py). With it, every request needs a sign-in.')
+    parser.add_argument('--max_user_jobs', type=int, default=defaults.max_user_jobs,
+                        help='Jobs waiting or running per signed-in user.')
+    parser.add_argument('--no_docs', dest='docs', action='store_false',
+                        help='Do not serve /docs, /redoc and /openapi.json.')
+    parser.add_argument('--client_ip_header', default=None,
+                        help='Header in which a trusted proxy gives the client address, e.g. CF-Connecting-IP. '
+                             'Only when the server cannot be reached except through that proxy.')
     cli = parser.parse_args()
     settings = Settings(**{name: getattr(cli, name) for name in vars(defaults)})
-    uvicorn.run(create_app(settings), host=cli.host, port=cli.port)
+    if not settings.users and cli.host not in ('127.0.0.1', 'localhost', '::1'):
+        print(f'WARNING: listening on {cli.host} without accounts (--users): anyone who can reach this '
+              'machine can use the server.')
+    uvicorn.run(create_app(settings), host=cli.host, port=cli.port, server_header=False)
 
 
 if __name__ == '__main__':
