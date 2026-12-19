@@ -1,0 +1,200 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<!-- Scripts and styles come from this server only. The page itself contacts two other hosts, and only
+     for sequence ids that are UniProt accessions: UniProt (sequences, known sites) and AlphaFold DB
+     (structures). A frontend hosted apart from the API needs the API's origin added to connect-src. -->
+<meta http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' https://rest.uniprot.org https://alphafold.ebi.ac.uk; worker-src 'self' blob:; object-src 'none'; base-uri 'self'">
+<!-- Origin of the API when the frontend is hosted elsewhere (see --cors_origins); empty = this server -->
+<meta name="api-base" content="">
+<title>PhosFT – phosphorylation site prediction</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231b64be'/%3E%3Cpath d='M16 26V11' stroke='white' stroke-width='3' stroke-linecap='round'/%3E%3Ccircle cx='16' cy='9' r='5' fill='white'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="css/style.css">
+<script type="module" src="js/app.js"></script>
+</head>
+<body>
+<header class="site-header">
+  <a class="brand" href="#/">PhosFT <span>phosphorylation site prediction</span></a>
+  <nav aria-label="Main">
+    <a href="#/" data-nav="predict">Predict</a>
+    <a href="#/help" data-nav="help">Help</a>
+    <a href="docs" id="api-link">API</a>
+  </nav>
+</header>
+
+<div id="synthetic-banner" class="banner warning" hidden></div>
+
+<main id="main" tabindex="-1">
+  <!-- ------------------------------------------------------------------ Predict -->
+  <section id="view-predict" hidden>
+    <div class="predict-grid">
+      <form id="predict-form" novalidate>
+        <h1>Predict phosphorylation sites</h1>
+        <p class="lead">Paste protein sequences to score every serine, threonine and tyrosine with an
+          ensemble of protein language models.</p>
+
+        <div class="field">
+          <div class="field-head">
+            <label for="sequences">Sequences <span class="hint">FASTA, or one bare sequence</span></label>
+            <span class="actions">
+              <button type="button" id="load-example">Load example</button>
+              <button type="button" id="choose-file">Open file…</button>
+              <button type="button" id="clear-input">Clear</button>
+              <input type="file" id="file-input" accept=".fasta,.fa,.faa,.fas,.txt,text/plain" hidden>
+            </span>
+          </div>
+          <textarea id="sequences" name="sequences" rows="12" spellcheck="false" autocomplete="off"
+                    autocapitalize="off" data-error="sequences-error"
+                    placeholder=">P04637&#10;MEEPQSDPSVEPPLSQETFSDLWKLLPENNVLSPLPSQAMDDLMLSPDDIEQWFTEDPGP…&#10;&#10;A FASTA file can also be dropped here."></textarea>
+          <p id="sequences-summary" class="summary"></p>
+          <p id="sequences-error" class="error-msg" hidden></p>
+        </div>
+
+        <div class="field">
+          <label for="accessions">Add from UniProt <span class="hint">accessions, e.g. P04637 P31749</span></label>
+          <div class="inline">
+            <input type="text" id="accessions" spellcheck="false" autocomplete="off" autocapitalize="off"
+                   data-error="accessions-error">
+            <button type="button" id="fetch-accessions">Fetch sequences</button>
+          </div>
+          <p id="accessions-error" class="error-msg" hidden></p>
+          <p class="hint">Your browser asks uniprot.org for these entries. Pasted sequences are only sent to this server.</p>
+        </div>
+
+        <fieldset class="field" id="family-field">
+          <legend>Model</legend>
+          <div class="choices" id="family-choices"></div>
+        </fieldset>
+
+        <fieldset class="field" id="mode-field">
+          <legend>Mode</legend>
+          <div class="choices" id="mode-choices"></div>
+        </fieldset>
+
+        <details class="field" id="advanced">
+          <summary>Options</summary>
+          <label class="check"><input type="checkbox" id="per-residue-thresholds">
+            <span>Per-residue thresholds <span class="hint">call S, T and Y of a joint model each at its own tuned
+              threshold instead of the model's shared one</span></span></label>
+          <label class="check"><input type="checkbox" id="members">
+            <span>Fold-model probabilities <span class="hint">add each of the five fold models' probabilities to the
+              downloads</span></span></label>
+        </details>
+
+        <p id="submit-error" class="banner error" role="alert" hidden></p>
+        <div class="submit-row">
+          <button type="submit" class="primary" id="submit">Predict</button>
+          <span id="estimate" class="hint"></span>
+        </div>
+      </form>
+
+      <aside class="side">
+        <section id="recent" hidden>
+          <h2>Recent jobs</h2>
+          <ul id="recent-list" class="recent-list"></ul>
+          <p class="hint" id="recent-note"></p>
+        </section>
+        <section>
+          <h2>Server</h2>
+          <dl id="server-info" class="kv"></dl>
+        </section>
+      </aside>
+    </div>
+  </section>
+
+  <!-- ------------------------------------------------------------------ Job: status, then result -->
+  <section id="view-job" hidden>
+    <div id="job-status" class="job-status" hidden>
+      <h1 id="job-title">Job</h1>
+      <p id="job-message" role="status"></p>
+      <progress id="job-progress" aria-labelledby="job-message"></progress>
+      <p id="job-detail" class="hint"></p>
+      <p><button type="button" id="job-cancel">Cancel job</button> <a href="#/">New prediction</a></p>
+    </div>
+    <div id="job-problem" class="job-status" hidden>
+      <h1 id="problem-title"></h1>
+      <p id="problem-text"></p>
+      <p><a href="#/">New prediction</a></p>
+    </div>
+    <div id="result" hidden></div>
+  </section>
+
+  <!-- ------------------------------------------------------------------ Help -->
+  <section id="view-help" class="prose" hidden>
+    <h1>Help</h1>
+
+    <h2>What the server predicts</h2>
+    <p>For every serine (S), threonine (T) and tyrosine (Y) of a protein the server gives the probability that
+      the residue is a phosphorylation site, and a yes/no call. The models are ESM2 protein language models
+      finetuned on phosphorylation sites from dbPTM. Each model is an ensemble of five fold models; the
+      probability shown is their mean.</p>
+
+    <h2>Models and modes</h2>
+    <p>The <strong>model</strong> is the finetuning method. The <strong>mode</strong> selects which ensembles
+      score which residues:</p>
+    <table class="plain">
+      <thead><tr><th scope="col">Mode</th><th scope="col">Ensembles</th><th scope="col">Fold models</th></tr></thead>
+      <tbody>
+        <tr><td>S, T, Y separately</td><td>one for each residue</td><td>15</td></tr>
+        <tr><td>S/T jointly, Y separately</td><td>one for S and T, one for Y</td><td>10</td></tr>
+        <tr><td>S/T/Y jointly</td><td>one for all three</td><td>5</td></tr>
+      </tbody>
+    </table>
+    <p>Fewer fold models are faster. The server runs on CPUs and does one job at a time, so a job can wait in
+      a queue; its page shows the position, the progress and the remaining time.</p>
+
+    <h2>Thresholds and calls</h2>
+    <p>A residue is called a phosphosite when its probability is at or above the threshold of the ensemble
+      that scored it. Each threshold was chosen to maximise the Matthews correlation coefficient on
+      validation proteins the respective fold model did not train on. Thresholds differ between ensembles,
+      so a probability of 0.4 can be a call for one residue and not for another; the result page draws each
+      threshold. With <em>per-residue thresholds</em>, a joint ensemble calls S, T and Y each at its own
+      threshold.</p>
+
+    <h2>Input</h2>
+    <ul id="help-limits">
+      <li>FASTA text, or a single sequence without a header.</li>
+      <li>The sequence id is the header up to the first space, and must be unique.</li>
+      <li>Sequences can have any length; proteins over 1022 residues are predicted in overlapping chunks
+        that are joined again.</li>
+    </ul>
+
+    <h2>Result page</h2>
+    <ul>
+      <li><strong>Track</strong>: one stem per candidate residue at its probability. Called sites are drawn
+        solid with a dot, the others faint. Dashed lines are the thresholds. Click a stem to select the residue.</li>
+      <li><strong>Sequence</strong>: called sites have a solid background, other candidates a tint that grows
+        with the probability.</li>
+      <li><strong>Table</strong>: every candidate; click a column header to sort.</li>
+      <li><strong>Downloads</strong>: a tab-separated table (one row per candidate) and JSON.</li>
+    </ul>
+
+    <h2>Known sites and structures</h2>
+    <p>When a sequence id is a UniProt accession (<code>P04637</code>, or <code>sp|P04637|P53_HUMAN</code>)
+      <em>and</em> the sequence is identical to that UniProt entry, the result page marks the
+      phosphorylation sites UniProt annotates and offers the AlphaFold DB model, coloured by the
+      predictions. For any sequence you can load your own structure file (PDB or mmCIF); it is read in your
+      browser and not uploaded.</p>
+    <p><strong>Agreement with known sites is not a measure of accuracy.</strong> Most annotated sites of
+      well-studied proteins were part of the training data, so the models have seen them.</p>
+    <p>For these lookups your browser contacts <code>rest.uniprot.org</code> and
+      <code>alphafold.ebi.ac.uk</code> with the accession only. Sequences never leave this server. The
+      lookups can be switched off on the result page.</p>
+
+    <h2>Data retention</h2>
+    <p id="help-retention">Results are kept in the server's memory for a limited time. The address of a
+      result page is the only key to it: anyone with the link can see the result, nobody else can.</p>
+
+    <h2>Programmatic access</h2>
+    <p>The same predictions are available over HTTP; see the <a href="docs">API description</a>.</p>
+  </section>
+</main>
+
+<div id="tooltip" class="tooltip" popover="hint" role="tooltip"></div>
+<p id="live" class="visually-hidden" role="status" aria-live="polite"></p>
+</body>
+</html>

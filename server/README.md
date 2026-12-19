@@ -1,6 +1,7 @@
-# Prediction server (backend)
+# Prediction server
 
-This HTTP API predicts phosphorylation sites with the release ensembles. It uses CPUs only.
+This HTTP API predicts phosphorylation sites with the release ensembles. It uses CPUs only. The same
+process serves the web frontend (`static/`, refer to [Frontend](#frontend)).
 The user selects a model family (finetuning or LoRA) and a mode:
 
 | Mode | Models | Fold models |
@@ -23,6 +24,7 @@ Refer to `ensemble_prediction.md` for the meaning of the thresholds.
 | `predictor.py` | Loads one family as one ensemble and makes the predictions. |
 | `app.py` | Contains the FastAPI application and the job queue. |
 | `benchmark.py` | Measures the prediction time. |
+| `static/` | Contains the web frontend. |
 | `tests/` | Contains the test data and the test scripts. |
 
 ## 1. Export the models
@@ -110,6 +112,7 @@ python server/app.py --bundles bundles --port 8000
 | `--max_results` | 500 | The maximum number of completed jobs that the server keeps. |
 | `--token_budget` | 2048 | The maximum number of tokens in one batch. |
 | `--cors_origins` | None | The origins of the frontend, if the frontend is on a different host. |
+| `--static` | `server/static` | The directory of the frontend. With `--static ''`, the server gives only the API. |
 
 You can also start the server with `uvicorn --app-dir server app:app`. The server then reads the same
 settings from environment variables with the names `PHOSSIL_<OPTION>`, for example `PHOSSIL_BUNDLES`.
@@ -121,6 +124,65 @@ settings from environment variables with the names `PHOSSIL_<OPTION>`, for examp
 - Set a limit for the request body in the proxy. The server refuses an input that is too long, but
   only after it reads the full request. `limits.max_characters` in `/api/models` gives the limit.
 - The results are only in memory. If the server starts again, all jobs are lost.
+
+## Frontend
+
+The directory `static/` contains the web pages. They are plain HTML, CSS and JavaScript modules. There
+is no build step and no Node dependency. The server gives them at `/`, thus the address of the server
+is the address of the website: `http://127.0.0.1:8000/`.
+
+| File | Function |
+|---|---|
+| `index.html` | Contains the three views (Predict, job and result, Help) and the content security policy. |
+| `css/style.css` | Contains the styles. The colours have a light and a dark value. The system setting selects them. |
+| `js/app.js` | Does the routing and shows the status of a job. |
+| `js/predict.js` | Controls the form: input, model, mode, and the list of recent jobs. |
+| `js/fasta.js` | Applies the input rules of the server in the browser. The server applies them again. |
+| `js/result.js` | Shows a result: the list of sequences, the table, and the selection of a residue. |
+| `js/track.js` | Draws the probability of each candidate residue along the sequence (SVG). |
+| `js/seqview.js` | Shows the sequence with the predictions. |
+| `js/structure.js` | Shows the 3D structure with the predictions. |
+| `js/uniprot.js` | Gets data from UniProt and from AlphaFold DB. |
+| `js/api.js`, `js/util.js`, `js/example.js` | The API calls, small functions, and the example sequence. |
+| `vendor/3Dmol-min.js` | 3Dmol.js 3.0.0 (BSD-3-Clause, `3Dmol-LICENSE.txt`), from the npm package `3dmol`. |
+
+Addresses (the part after `#`):
+
+| Address | View |
+|---|---|
+| `#/` | The form. |
+| `#/job/<id>` | The status of a job. When the job is completed, the result. |
+| `#/job/<id>/<sequence id>` | The result, with this sequence selected. |
+| `#/help` | The help page. |
+
+Notes:
+
+- The address of a job is the only key to its result. The browser keeps a list of its recent jobs in
+  `localStorage`. The server does not know this list.
+- A sequence id that is a UniProt accession (`P04637`, `sp|P04637|P53_HUMAN`, `P04637-2`) starts two
+  lookups in the browser of the user. UniProt gives the known phosphorylation sites. AlphaFold DB gives
+  the structure. The frontend uses them only if the sequence is identical to the submitted sequence.
+  The browser sends only the accession. The user can stop these lookups on the result page.
+- The known sites of an isoform are not shown, because UniProt gives the positions for the canonical
+  sequence only.
+- The user can load a structure file (PDB or mmCIF) for any sequence. The file stays in the browser.
+  The frontend uses the chain whose residues agree with the sequence. If the numbers of the residues
+  have a constant difference from the positions, the frontend finds this difference.
+- The content security policy in `index.html` permits scripts from the server only. It permits
+  connections to the server, to `rest.uniprot.org` and to `alphafold.ebi.ac.uk`.
+- 3Dmol.js 3.0.0 writes a WebGL warning in the browser console when it draws a second structure in the
+  same view ("no buffer is bound to enabled attribute"). The picture is correct.
+
+To put the frontend on a different host: copy `static/` to that host, write the address of the API in
+`<meta name="api-base">` in `index.html`, add this address to `connect-src` in the content security
+policy, and start the server with `--cors_origins <address of the frontend>`.
+
+There is no automatic test of the frontend. To do a check by hand, start the server with the small
+bundles and open the address in a browser:
+
+```bash
+python server/app.py --bundles server/tests/bundles --port 8765 --lazy
+```
 
 ## API
 

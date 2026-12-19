@@ -14,6 +14,7 @@
 #   GET    /api/jobs/{id}                  status, progress, queue position, time estimate
 #   GET    /api/jobs/{id}/result           the predictions as JSON; ?format=tsv for the table
 #   DELETE /api/jobs/{id}                  cancel a queued or running job, or forget a finished one
+#   GET    /                               the frontend (server/static), unless --static ''
 #
 # (/docs has the interactive OpenAPI description.) One worker thread runs the jobs one at a time, each
 # using every core torch is given, so run a single process: jobs and models live in its memory. Job ids
@@ -39,12 +40,15 @@ import torch
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import PlainTextResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from predictor import MODES, Cancelled, Family, find_bundles
 
 # What the ESM tokenizers know: the 20 amino acids plus X, B, Z (ambiguous), U and O
 RESIDUES = set('ACDEFGHIKLMNPQRSTVWYXBZUO')
+# The frontend (static files, no build step), served at / next to the API
+STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'static')
 # Sequence ids are echoed into JSON and TSV results, so they are kept to what database ids are made of
 ID_PATTERN = re.compile(r'[A-Za-z0-9_.|:\-]{1,100}')
 
@@ -62,6 +66,7 @@ class Settings:
     max_results: int = 500              # finished jobs kept, the oldest forgotten first
     result_ttl: float = 24 * 3600
     cors_origins: list = field(default_factory=list)
+    static: Optional[str] = STATIC_DIR  # the frontend's directory; empty serves the API only
 
     @classmethod
     def from_env(cls):
@@ -393,6 +398,12 @@ def create_app(settings=None):
     def delete(job_id: str):
         jobs.remove(jobs.get(job_id))
 
+    # Last, so that the API routes and /docs take precedence over the frontend's files
+    if settings.static:
+        if not os.path.isfile(os.path.join(settings.static, 'index.html')):
+            raise SystemExit(f'No index.html in the frontend directory {settings.static}.')
+        app.mount('/', StaticFiles(directory=settings.static, html=True), name='frontend')
+
     return app
 
 
@@ -414,6 +425,8 @@ def main():
     parser.add_argument('--max_results', type=int, default=defaults.max_results, help='Finished jobs kept.')
     parser.add_argument('--result_ttl', type=float, default=defaults.result_ttl, help='Seconds results are kept.')
     parser.add_argument('--cors_origins', nargs='*', default=[], help='Origins of the frontend, if elsewhere.')
+    parser.add_argument('--static', default=defaults.static,
+                        help='Directory of the frontend, served at /. An empty string serves the API only.')
     cli = parser.parse_args()
     settings = Settings(**{name: getattr(cli, name) for name in vars(defaults)})
     uvicorn.run(create_app(settings), host=cli.host, port=cli.port)

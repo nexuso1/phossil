@@ -155,13 +155,27 @@ models), `st_y` (ST + Y), `sty` (joint), each residue set called at its run's `e
 the untrained model, as safetensors; `bundle.json` with arguments, thresholds and a self-test the server
 repeats on loading), refusing runs whose model arguments differ. `predictor.py` makes all 25 fold models of a
 family members of one `Ensemble` (`member_logits(members=...)`), so the frozen trunk runs once per batch across
-residue sets too. `app.py` is the FastAPI job queue (one process, one worker thread, jobs in memory).
+residue sets too. `app.py` is the FastAPI job queue (one process, one worker thread, jobs in memory); it also serves the frontend
+at `/` (`--static`, default `server/static`; `''` for the API only).
 `benchmark.py` times it: ESM2 650M on an 8-core laptop CPU, seconds per 1022-residue chunk for single / st_y /
 sty: finetuning 7.3 / 6.1 / 4.8, LoRA 52.1 / 39.1 / 16.9 (~0.11 s per layer pass either way).
 **No release runs exist yet**, so `bundles/` (untracked) holds `--synthetic` bundles (pretrained backbone plus
 noise; right size and cost, meaningless predictions). `server/tests/` has a 50-protein toy dataset, tiny 8M
 release runs of both families and their bundles (`new_logs/`, `bundles/`: untracked, `train_runs.sh` rebuilds
 them), and three check scripts; `test_predictions.py` compares the server with `ensemble_predict.py`.
+
+`server/static/` is the frontend, named **PhosFT** on the pages: plain HTML, CSS and ES modules, **no build step**
+(`README.md` lists the files).
+Hash routes: `#/` (form), `#/job/<id>[/<sequence id>]` (status, then the result), `#/help`. The result page shows,
+per sequence, a probability track (SVG), the annotated sequence, a sortable table and a 3D view (vendored
+3Dmol.js 3.0.0), all following one selected residue; S/T/Y have one colour each in every view, except the 3D
+probability view, which goes from the neutral grey to dark green (a checkbox switches it to the S/T/Y colours). For sequence ids
+that are UniProt accessions the *browser* asks UniProt (known phosphosites) and AlphaFold DB (model; isoform ids
+get the isoform's model), used only when the sequence is identical to the submitted one; any sequence can take a
+PDB/mmCIF file from the user instead (`matchChain` in `structure.js` finds the chain and a constant numbering
+offset). `fasta.js` repeats `parse_sequences` of `app.py`, so change both together. `index.html` carries a
+content security policy that names the two external hosts. No automated frontend test: check by hand on the toy
+bundles (`python server/app.py --bundles server/tests/bundles --port 8765 --lazy`, also `.claude/launch.json`).
 
 ### GUIs
 

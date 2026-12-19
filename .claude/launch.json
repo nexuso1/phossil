@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "phossil-server-toy",
+      "runtimeExecutable": "venv/bin/python",
+      "runtimeArgs": ["server/app.py", "--bundles", "server/tests/bundles", "--port", "8765", "--lazy"],
+      "port": 8765
+    }
+  ]
+}
