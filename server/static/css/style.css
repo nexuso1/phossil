@@ -15,13 +15,13 @@
   --critical: #c22f30;
   --warning-surface: #fff4d6;
   --warning-border: #e2b63c;
-  /* Residue colours, also as channels for tints */
-  --s-rgb: 37 125 224;
-  --t-rgb: 244 114 48;
-  --y-rgb: 0 184 148;
+  /* Residue colours, and darker tones of them for coloured letters, which need more contrast than marks */
   --series-s: #257de0;
   --series-t: #f47230;
   --series-y: #00b894;
+  --letter-s: #1757ac;
+  --letter-t: #c2440e;
+  --letter-y: #007a60;
   --structure-base: #c7ccd4;
   --prob-high: #0b5a1e;       /* probability 1 on the structure; 0 is --structure-base */
   --mono: ui-monospace, "SFMono-Regular", "Cascadia Mono", "Roboto Mono", Menlo, Consolas, monospace;
@@ -41,20 +41,20 @@
     --critical: #eb6263;
     --warning-surface: #3a3014;
     --warning-border: #8a6d1c;
-    --s-rgb: 51 140 237;
-    --t-rgb: 231 102 36;
-    --y-rgb: 0 168 136;
     --series-s: #338ced;
     --series-t: #e76624;
     --series-y: #00a888;
+    --letter-s: #6aabf1;
+    --letter-t: #f58a54;
+    --letter-y: #2fcfaa;
     --structure-base: #9299a3;
     --prob-high: #0c7a26;
   }
 }
 
-.r-S { --hue: var(--series-s); --hue-rgb: var(--s-rgb); }
-.r-T { --hue: var(--series-t); --hue-rgb: var(--t-rgb); }
-.r-Y { --hue: var(--series-y); --hue-rgb: var(--y-rgb); }
+.r-S { --hue: var(--series-s); --letter: var(--letter-s); }
+.r-T { --hue: var(--series-t); --letter: var(--letter-t); }
+.r-Y { --hue: var(--series-y); --letter: var(--letter-y); }
 
 * { box-sizing: border-box; }
 
@@ -261,7 +261,12 @@ details summary { cursor: pointer; font-weight: 600; margin-bottom: 6px; }
   content: attr(data-end); position: absolute; right: 0; top: -.2em; font-size: 10px; line-height: 1;
   color: var(--text-secondary);
 }
-.c { cursor: pointer; border-radius: 2px; padding: 2px 0; background: rgb(var(--hue-rgb) / var(--a, 0)); }
+/* A candidate that is not called: only the letter is coloured, from the text colour at probability 0 to
+   the residue's colour at its threshold (--a, 0 to 1). The second `color` needs color-mix(). */
+.c {
+  cursor: pointer; border-radius: 2px; padding: 2px 0; color: inherit;
+  color: color-mix(in srgb, var(--letter) calc(var(--a, 0) * 100%), var(--text-primary));
+}
 .c.called { background: var(--hue); color: #111111; font-weight: 700; }
 .c.known { box-shadow: 0 3px 0 -1px var(--text-primary); }
 .c.known.similarity { box-shadow: none; border-bottom: 2px dotted var(--text-primary); }

@@ -1,5 +1,6 @@
 // The sequence in blocks of ten. Called sites have a solid background in their residue's colour, the
-// other candidates a tint that grows with the probability; sites UniProt knows are underlined.
+// letters of the other candidates take on that colour as the probability nears the threshold; sites UniProt
+// knows are underlined.
 
 import {clear, h, scrollWithin} from './util.js';
 
@@ -27,8 +28,9 @@ export function createSequenceView(container, data, {onSelect}) {
         dataset: {pos: site.position},
         title: `${site.residue}${site.position}: ${site.probability.toFixed(3)}${site.called ? ', called' : ''}`},
         data.sequence[i]);
-      // Below the threshold the tint shows how close the residue came to a call
-      if (!site.called) cell.style.setProperty('--a', (0.08 + 0.5 * Math.min(1, site.probability / site.threshold)).toFixed(2));
+      // Below the threshold the letter's colour shows how close the residue came to a call: the plain text
+      // colour at probability 0, the residue's colour at the threshold
+      if (!site.called) cell.style.setProperty('--a', Math.min(1, site.probability / site.threshold).toFixed(2));
       cells.set(site.position, cell);
       block.append(cell);
     }
@@ -43,7 +45,8 @@ export function createSequenceView(container, data, {onSelect}) {
   const legend = h('div', {class: 'legend'},
     h('span', {class: 'key'}, h('span', {class: 'c called r-S sample'}, 'S'), h('span', {class: 'c called r-T sample'}, 'T'),
       h('span', {class: 'c called r-Y sample'}, 'Y'), 'called'),
-    h('span', {class: 'key'}, h('span', {class: 'c r-S sample', style: {'--a': '0.35'}}, 'S'), 'not called, tint by probability'));
+    h('span', {class: 'key'}, [0.1, 0.55, 1].map(a => h('span', {class: 'c r-S sample', style: {'--a': String(a)}}, 'S')),
+      'not called: the letter gains colour with the probability'));
   const knownKey = h('span', {class: 'key', hidden: true}, h('span', {class: 'c known sample'}, 'S'), 'UniProt site',
     h('span', {class: 'c known similarity sample'}, 'S'), 'by similarity');
   legend.append(knownKey);
