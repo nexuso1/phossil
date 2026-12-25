@@ -528,7 +528,11 @@ def prepare_model(args, create_model_fn):
         model = enable_grad_checkpointing(model)
 
     if args.compile:
-        model = compile_model(model)
+        if getattr(args, 'embedding_cache', None):
+            # Cached batches bypass base.forward and call the remaining blocks directly.
+            model.forward = torch.compile(model.forward, dynamic=True)
+        else:
+            model = compile_model(model)
 
     return model, tokenizer
 
@@ -711,22 +715,29 @@ def run_training(args : Namespace, create_model_fn):
         print(f'Training on fold: {fold}')
         train_ds, dev_ds, test_ds = full_dataset.get_fold(fold)
         model, tokenizer = prepare_model(args, create_model_fn)
+        cache = None
+        if getattr(args, 'embedding_cache', None):
+            from embedding_cache import EmbeddingCache
+            cache = EmbeddingCache.for_training(args, model)
+            if meta.data.setdefault('embedding_cache', cache.metadata) != cache.metadata:
+                raise ValueError('Embedding cache settings changed since this run started. Use a fresh -o.')
+            meta.save(master_logdir)
+        collate = partial(prep_batch, tokenizer=tokenizer, ignore_label=args.ignore_label,
+                          kinases=args.kinase, embedding_cache=cache)
         train = DataLoader(train_ds, args.batch_size, shuffle=True,
-                            collate_fn=partial(prep_batch, tokenizer=tokenizer, ignore_label=args.ignore_label,
-                                               modify_prob=args.modify_prob, mask_prob=args.mask_prob, rand_prob=args.rand_prob,
-                                               sub_prob=args.sub_prob, kinases=args.kinase),
+                            collate_fn=partial(collate, modify_prob=args.modify_prob, mask_prob=args.mask_prob,
+                                               rand_prob=args.rand_prob, sub_prob=args.sub_prob),
                             persistent_workers=True if args.num_workers > 0 else False, 
                             num_workers=args.num_workers )
         
-        dev_collate_fn = partial(prep_batch, tokenizer=tokenizer, ignore_label=args.ignore_label, modify_prob=0, kinases=args.kinase)
         # Do not modify input residues when not training
         dev = DataLoader(dev_ds, args.batch_size, shuffle=False,
-                            collate_fn=dev_collate_fn,
+                            collate_fn=collate,
                             persistent_workers=True if args.num_workers > 0 else False,
                             num_workers=args.num_workers)
         
         test = DataLoader(test_ds, args.batch_size, shuffle=False,
-                            collate_fn=dev_collate_fn,
+                            collate_fn=collate,
                             persistent_workers=True if args.num_workers > 0 else False,
                             num_workers=args.num_workers)
         

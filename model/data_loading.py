@@ -196,7 +196,8 @@ def stitch_chunk_predictions(pred_df : pd.DataFrame, chunk_info : pd.DataFrame):
 
     return pd.DataFrame.from_records(records)
 
-def prep_batch(data, tokenizer, modify_prob=0, mask_prob=0.7, rand_prob=0.15, sub_prob=0.15, ignore_label=-1, kinases=False):
+def prep_batch(data, tokenizer, modify_prob=0, mask_prob=0.7, rand_prob=0.15, sub_prob=0.15, ignore_label=-1,
+               kinases=False, embedding_cache=None):
     """
     Collate function for a dataloader. "data" is a list of inputs.
 
@@ -210,7 +211,11 @@ def prep_batch(data, tokenizer, modify_prob=0, mask_prob=0.7, rand_prob=0.15, su
         
     batch = tokenizer(sequences, padding='longest', return_tensors="pt")
     sequence_length = batch["input_ids"].shape[1]
-
+    if embedding_cache is not None:
+        if modify_prob:
+            raise ValueError('Cannot perturb inputs when using precomputed embeddings')
+        batch['cached_embeddings'] = embedding_cache.load_batch(sequences, batch['input_ids'])
+        batch['cache_layer'] = embedding_cache.layer
 
     if modify_prob > 0:
         # Keep original ids as targets for MLM

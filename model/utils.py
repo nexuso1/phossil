@@ -18,9 +18,12 @@ def get_esm(type='650M', masked_lm=False):
     type = type.lower()
     if type == '600m-c':
         repo_id = 'biohub/ESMC-600M'
+        # This revision uses transformer.blocks and the ESMC tokenizer registered
+        # in this environment. Newer EsmcModel weights use different parameter names.
+        revision = 'a7e82012c83126b9eedb055fea9fa84b6c02f094'
         model_class = AutoModelForMaskedLM if masked_lm else AutoModel
-        model = model_class.from_pretrained(repo_id)
-        tokenizer = AutoTokenizer.from_pretrained(repo_id)
+        model = model_class.from_pretrained(repo_id, revision=revision)
+        tokenizer = AutoTokenizer.from_pretrained(repo_id, revision=revision)
         return model, tokenizer
 
     if masked_lm:

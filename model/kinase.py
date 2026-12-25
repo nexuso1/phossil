@@ -2,7 +2,7 @@
 import torch
 
 from utils import get_esm
-from ft_selective import add_arguments as add_ft_args
+from ft_selective import add_indices_argument
 from training import run_training, parser, create_loss
 from ast import literal_eval
 from dataclasses import dataclass, field
@@ -52,7 +52,7 @@ def create_model(args):
     return classifier, tokenizer
 
 def add_arguments(parser):
-    add_ft_args(parser)
+    add_indices_argument(parser)
     parser.add_argument('--mlp_layers', type=str, default='[256, 256, 256]', help='Kinase Residual MLP classifier head layers')
     
 def main(args):

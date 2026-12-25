@@ -369,6 +369,12 @@ def save_protein(protein_id, chunks : list[Chunk], parent_length, out_folder, dt
     return len(positions)
 
 def compute_embeddings(args):
+    training_cache = getattr(args, 'before_layer', None) is not None
+    if args.dtype is None:
+        args.dtype = 'float32' if training_cache else 'float16'
+    if training_cache and (args.model_path or args.residues or args.save_chunks or args.attention_layers):
+        raise ValueError('--before_layer caches all tokens of each pretrained chunk and cannot be combined '
+                         'with --model_path, --residues, --save_chunks or --attention_layers')
     # Before the model, so that a wrong fold or partition fails without waiting for it to load
     data = add_chunk_columns(pd.read_json(args.prot_info).dropna())
     if args.splits:
@@ -377,6 +383,10 @@ def compute_embeddings(args):
     device = torch.device(args.device)
     base, tokenizer = load_base_model(args, device)
     base.eval()
+
+    if training_cache:
+        from embedding_cache import precompute
+        return precompute(args, data, base, tokenizer)
 
     attention_layers = None
     if args.attention_layers:
@@ -424,7 +434,10 @@ def main(args):
     compute_embeddings(args)
 
 if __name__ == '__main__':
-    parser = argparse.ArgumentParser(description='Compute last hidden layer embeddings of a protein dataset.')
+    parser = argparse.ArgumentParser(description='Compute final residue embeddings or a frozen prefix for training.')
+    parser.add_argument('--before_layer', type=int,
+                        help='Cache inputs to this zero-based block for ft_selective.py --embedding_cache. '
+                             'Negative indices count from the end. Use the depth for head-only training.')
     parser.add_argument('--prot_info', type=str, default='../data/dbptm/dbptm_info_chunked.json',
                         help='Path to the protein info file, a dataframe with columns ("id", "sequence").')
     parser.add_argument('--splits', type=str, default=None,
@@ -442,8 +455,8 @@ if __name__ == '__main__':
     parser.add_argument('--residues', type=str, default=None,
                         help='Residues to save the embeddings of, e.g. "STY" or "[\'S\', \'T\', \'Y\']". Every position is saved by default.')
     parser.add_argument('--batch_size', type=int, default=8, help='Number of chunks embedded at once')
-    parser.add_argument('--dtype', type=str, default='float16', choices=['float16', 'float32'],
-                        help='Data type the embeddings are stored in. Half precision halves the size of the output.')
+    parser.add_argument('--dtype', choices=['float16', 'float32'],
+                        help='Storage precision. Defaults to float32 for training caches and float16 for analysis.')
     parser.add_argument('--save_chunks', action='store_true', default=False,
                         help='Also store the embeddings of every chunk separately, keeping the copies of the shared positions that stitching drops.')
     parser.add_argument('--attention_layers', type=str, default=None,
