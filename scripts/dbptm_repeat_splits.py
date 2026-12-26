@@ -1,4 +1,5 @@
-"""Repartition the original dbPTM chunked max cohorts, keeping all selected rows."""
+"""Repartition dbPTM v1 chunked max cohorts, keeping all selected rows."""
+import argparse
 import json
 from pathlib import Path
 
@@ -9,6 +10,7 @@ from dataset_creation import compute_length_labels, get_kfold_splits, save_datas
 
 DATA = Path(__file__).resolve().parents[1] / 'data' / 'dbptm'
 SEEDS = (43, 44)
+SUFFIXES = {30: '_chunked_max', 50: '_chunked_50_max', 70: '_chunked_70_max'}
 
 
 def check_partitions(rows, folds):
@@ -26,11 +28,11 @@ def check_partitions(rows, folds):
         raise ValueError('Some proteins are missing from the test folds')
 
 
-def main():
-    info = pd.read_json(DATA / 'dbptm_info_chunked.json')
+def generate_repeats(info, identity):
+    base = SUFFIXES[identity]
     repeats = {seed: {} for seed in SEEDS}
     for residues in ('S', 'T', 'Y', 'ST', 'STY'):
-        source = DATA / f'splits_{residues}_chunked_max.json'
+        source = DATA / f'splits_{residues}{base}.json'
         original = json.loads(source.read_text())
         # Preserve both the dataframe labels and their order for StratifiedKFold.
         rows = compute_length_labels(info.loc[original[0]['total']].copy())
@@ -40,13 +42,23 @@ def main():
             folds = get_kfold_splits(rows, seed=seed)
             check_partitions(rows, folds)
             repeats[seed][residues] = folds
-        print(f'{residues}: {rows.parent_id.nunique()} proteins, {len(rows)} chunks')
+        print(f'{identity}% {residues}: {rows.parent_id.nunique()} proteins, {len(rows)} chunks')
 
     for seed, splits in repeats.items():
-        suffix = f'_chunked_max_split{seed}'
+        suffix = f'{base}_split{seed}'
         save_dataset(splits, DATA, suffix)
         write_dataset_info(splits, DATA, suffix)
-        print(f'Wrote five-fold splits and dataset summary for split seed {seed} in {DATA}')
+        print(f'Wrote five-fold splits and dataset summary for {suffix} in {DATA}')
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--identity', type=int, nargs='+', choices=SUFFIXES, default=[30],
+                        help='One or more sequence identity percentages (default: 30)')
+    args = parser.parse_args()
+    info = pd.read_json(DATA / 'dbptm_info_chunked.json')
+    for identity in args.identity:
+        generate_repeats(info, identity)
 
 
 if __name__ == '__main__':

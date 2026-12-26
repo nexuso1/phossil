@@ -65,26 +65,36 @@ the two clustering families. See [research tooling](research.md) for overlap che
 
 ### Repeated dbPTM chunked max splits
 
-The original 30% identity `splits_<res>_chunked_max.json` uses split seed 42.
-The files ending in `_chunked_max_split43.json` and `_chunked_max_split44.json`
-use the same `data/dbptm/dbptm_info_chunked.json` and the same selected chunks
-for each of S, T, Y, ST and STY. To regenerate both repeats and their
-`dataset_info_chunked_max_split<N>.csv` chunk counts, run
+The dbPTM v1 chunked max splits use seed 42 at each identity threshold.
+Repeats append `_split43` or `_split44` to the original filename stem, for
+example `splits_S_chunked_50_max_split43.json`. All use
+`data/dbptm/dbptm_info_chunked.json`. For each threshold and residue set
+(S, T, Y, ST and STY), the repeats keep the original selected chunks.
+The matching `dataset_info` CSVs give chunk counts per partition and fold.
+
+Regenerate both seeds for the desired identity thresholds from the repository root.
 
 ```bash
+# 30% identity (default)
 (cd scripts && ../venv/bin/python dbptm_repeat_splits.py)
+
+# 50% and 70% identity
+(cd scripts && ../venv/bin/python dbptm_repeat_splits.py --identity 50 70)
 ```
 
 [dbptm_repeat_splits.py](../scripts/dbptm_repeat_splits.py) takes the ordered
 `total` rows from each original split and checks that seed 42 reproduces all five
 folds before writing files. Each new seed changes both the stratified test folds
 and the development holdouts. It keeps chunks of the same parent together.
-Pair methods by residue set, split seed and fold. The
-[training launcher](training.md#repeated-dbptm-cross-validation) fixes the training seed at 42.
+Pair methods by identity threshold, residue set, split seed and fold.
+The [repeat launcher](training.md#repeated-dbptm-cross-validation) targets
+30% identity and fixes the training seed at 42. For the other thresholds,
+use the [batch launcher](../scripts/batch_training.sh) with `--dataset dbptm`,
+the matching suffix (e.g. `--splits_suffix _chunked_50_max_split43`) and `--seed=42`.
 
 #### External predictor inputs
 
-The checkout includes the FASTAs and per-fold configs for both repeats and all
+At 30% identity the checkout includes the FASTAs and per-fold configs for both repeats and all
 five residue sets. To rebuild them from the split JSONs, run
 [dbptm_repeat_external_data.py](../scripts/dbptm_repeat_external_data.py).
 
