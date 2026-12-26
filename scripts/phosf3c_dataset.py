@@ -296,16 +296,16 @@ def write_partition(path : str, keys, records, residues, width : int, allow_dupl
 
 def write_configs(fold_dir : Path, name : str, paths : dict, residues, split : float, args):
     """
-    Writes the two hparams files PhosF3C is driven by. Data paths are absolute because PhosF3C runs
-    from its own repository root, the log and checkpoint paths are the ones it ships with.
+    Write both PhosF3C configs with the supplied data paths. Relative paths
+    are interpreted from the directory in which PhosF3C runs.
     """
     # The test partition is missing from release splits, fall back to whatever else was written
     test_path = paths.get('test') or paths.get('dev') or paths['train']
     values = {
         'name' : name,
         'device' : args.device,
-        'train_path' : paths['train'].resolve(),
-        'test_path' : Path(test_path).resolve(),
+        'train_path' : paths['train'],
+        'test_path' : Path(test_path),
         'residues' : '[' + ', '.join(f"'{residue}'" for residue in sorted(residues)) + ']',
         'window_size' : args.window_size,
         'num_epoch' : args.num_epoch,

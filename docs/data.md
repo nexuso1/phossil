@@ -63,6 +63,51 @@ For example, `data/dbptm_v2/splits_STY_chunked_50_sc.json` indexes
 The local scripts `cluster_dbptm.sh` and `set_cover_clusters.py` in `scripts/` produce
 the two clustering families. See [research tooling](research.md) for overlap checks.
 
+### Repeated dbPTM chunked max splits
+
+The original 30% identity `splits_<res>_chunked_max.json` uses split seed 42.
+The files ending in `_chunked_max_split43.json` and `_chunked_max_split44.json`
+use the same `data/dbptm/dbptm_info_chunked.json` and the same selected chunks
+for each of S, T, Y, ST and STY. To regenerate both repeats and their
+`dataset_info_chunked_max_split<N>.csv` chunk counts, run
+
+```bash
+(cd scripts && ../venv/bin/python dbptm_repeat_splits.py)
+```
+
+[dbptm_repeat_splits.py](../scripts/dbptm_repeat_splits.py) takes the ordered
+`total` rows from each original split and checks that seed 42 reproduces all five
+folds before writing files. Each new seed changes both the stratified test folds
+and the development holdouts. It keeps chunks of the same parent together.
+Pair methods by residue set, split seed and fold. The
+[training launcher](training.md#repeated-dbptm-cross-validation) fixes the training seed at 42.
+
+#### External predictor inputs
+
+The checkout includes the FASTAs and per-fold configs for both repeats and all
+five residue sets. To rebuild them from the split JSONs, run
+[dbptm_repeat_external_data.py](../scripts/dbptm_repeat_external_data.py).
+
+```bash
+(cd scripts && ../venv/bin/python dbptm_repeat_external_data.py)
+```
+
+Each split produces five directories named like `splits_S_chunked_max_split43_fold0`.
+All three tools make their own validation sets from the combined train and dev
+proteins. The outer test set stays separate.
+
+- `data/dbptm/fastas/` contains chunk records shared by DeepPSP and MuSiteDeep.
+  The plain files are `train.fasta` and `test.fasta`. In `train###.fasta` and
+  `test###.fasta`, a `#` follows each positive residue of the selected type.
+- `data/phosf3c/dbptm/` contains marked whole-protein FASTAs and the two stage
+  configs. Paths in the YAML files resolve from `model/new_logs/external/phosf3c/`.
+  Reassembly uses all chunks of each listed parent, including flanks absent from
+  the split. The [launcher](training.md#external-predictors-on-the-repeats) scores
+  the final predictions on the listed chunk positions only.
+- `data/dbptm/dataset_info_external_repeats.csv` lists chunk and parent counts
+  and whole-protein annotation counts. The `invalid` column counts source
+  annotations outside S/T/Y, which are left unmarked.
+
 ### Other datasets
 
 - [parse_deeppsp.py](../scripts/parse_deeppsp.py) reads marked FASTA and preserves

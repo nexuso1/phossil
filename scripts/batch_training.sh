@@ -15,6 +15,7 @@
 #   --pos_weight     positive class weight (default: empty, the training default)
 #   --data_dir       root of the data directory (default: <repo dir>/data)
 #   --name           run name prefix
+#   --dry_run        check the files and print commands without running them (takes no value)
 #
 # The run directory is <name>_<residues>_<pos_weight>_<type>_<suffix>, passed to
 # the job script as -o. Relaunching with the same arguments resumes the run:
@@ -38,11 +39,18 @@ repo_dir=/work/fancis/phossil
 script_dir="$repo_dir"/scripts
 data_dir="$repo_dir"/data
 name=""
+dry_run=0
 
 # Arguments that are not recognized below, forwarded to the job script as-is
 extra_args=()
 
 while [[ $# -gt 0 ]]; do
+    if [[ "$1" == "--dry_run" ]]; then
+        dry_run=1
+        shift
+        continue
+    fi
+
     # Split "--arg=value" into an argument and a value, leave "--arg value" alone
     case "$1" in
         --*=*)
@@ -119,9 +127,20 @@ for path in "$splits_path" "${prot_info[$dataset]}"; do
     fi
 done
 
+run_command() {
+    if (( dry_run )); then
+        printf '%q ' "$@"
+        echo
+    else
+        "$@"
+    fi
+}
+
 out_dirname="$name"_"${residues[$index]}"_"$pos_weight"_"$type"_"$suffix"
 
 # The training script resumes an existing run on its own, from the metadata and the checkpoints in
 # new_logs/"$out_dirname", so the same command line launches a run and continues it
 echo "launching $job_script with index $index, residues ${residues[$index]}, splits path: $splits_path prot info: ${prot_info[$dataset]} suffix $suffix out dir $out_dirname"
-python "$job_script" --residues="${residues[$index]}" --dataset_path="$splits_path" --prot_info_path="${prot_info[$dataset]}" --type="$type" -o "$out_dirname" ${pos_weight:+--pos_weight="$pos_weight"} ${extra_args[@]+"${extra_args[@]}"}
+run_command python "$job_script" --residues="${residues[$index]}" --dataset_path="$splits_path" \
+    --prot_info_path="${prot_info[$dataset]}" --type="$type" -o "$out_dirname" \
+    ${pos_weight:+--pos_weight="$pos_weight"} ${extra_args[@]+"${extra_args[@]}"}

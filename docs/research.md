@@ -73,16 +73,21 @@ Check the version of any cached annotation data before comparing outputs.
 
 ## External predictors and figures
 
+For the seed 43 and 44 dbPTM repeats, use the [targeted FASTA export](data.md#external-predictor-inputs)
+and [external training jobs](training.md#external-predictors-on-the-repeats).
+Pair results using the same split seed, residue set and fold. The original paper
+comparison reads the seed 42 archive separately.
+
 - [fold_to_fasta.py](../scripts/fold_to_fasta.py) exports fold sequences.
   The historical [training](../scripts/dpsp_dbptm.sh) and
   [prediction](../scripts/dpsp_test.sh) wrappers expect a separate DeepPSP
   checkout and environment.
   [parse_dpsp_results.py](../scripts/parse_dpsp_results.py) reads DeepPSP results.
-  Local `external_per_residue_metrics.py` stitches DeepPSP and MuSiteDeep outputs
+  [external_per_residue_metrics.py](../scripts/external_per_residue_metrics.py) stitches DeepPSP and MuSiteDeep outputs
   for per-residue comparisons.
 - [phosf3c_dataset.py](../scripts/phosf3c_dataset.py) writes marked FASTA and
   configurations per fold, reassembling whole proteins by default. Local
-  `phosf3c_auprc.py` and `phosf3c_chunk_metrics.py` support rescoring. Compare
+  `phosf3c_auprc.py` and [phosf3c_chunk_metrics.py](../scripts/phosf3c_chunk_metrics.py) support rescoring. Compare
   the same candidate positions across predictors, including negatives.
 - [Notebook sources](../notebooks/) cover dataset preparation, similarity,
   kinase analysis, predictions and visualization. Start with

@@ -152,6 +152,99 @@ the command without starting a training job.
 )
 ```
 
+### Repeated dbPTM cross-validation
+
+[dbptm_repeat_training.sh](../scripts/dbptm_repeat_training.sh) runs one model on
+one [dbPTM chunked max split](data.md#repeated-dbptm-chunked-max-splits) for all
+five folds in sequence. Fine-tuning and LoRA use ESM2 650M and `--seed=42`.
+The split seed selects the partition file independently of the training seed.
+
+| Tasks | Split seed | Residues in task order |
+| --- | --- | --- |
+| 0–2 | 43 | S, T, Y |
+| 3–5 | 44 | S, T, Y |
+| 6–7 | 43 | ST, STY |
+| 8–9 | 44 | ST, STY |
+
+Preview one task per family from the repo root. Remove `DRY_RUN=1` to train.
+
+```bash
+DRY_RUN=1 MODEL=finetuning bash scripts/dbptm_repeat_training.sh 0
+DRY_RUN=1 MODEL=lora bash scripts/dbptm_repeat_training.sh 3
+```
+
+The launcher uses the checkout's `venv/` when available. It writes to
+`model/new_logs/` using the archived `finetuning_drop` or
+`lora_no_hpc_rank128_strength8` name with `_split43` or `_split44` appended.
+Repeat the same command to resume an interrupted task. Keep one job per
+model and task at a time.
+
+The [Slurm](../scripts/dbptm_repeat_training_slurm.sh) and
+[PBS](../scripts/dbptm_repeat_training_pbs.sh) arrays default to tasks 0–5.
+Submit once per family from the repository root for 12 runs and 60 fold fits.
+Choose one scheduler and check its cluster settings, especially GPU memory
+for LoRA. The scripts use the cluster's Conda environment when the local
+`venv/` is absent.
+
+```bash
+# Slurm
+MODEL=finetuning sbatch scripts/dbptm_repeat_training_slurm.sh
+MODEL=lora sbatch scripts/dbptm_repeat_training_slurm.sh
+
+# PBS
+qsub -v MODEL=finetuning scripts/dbptm_repeat_training_pbs.sh
+qsub -v MODEL=lora -l select=1:ncpus=6:ngpus=1:gpu_mem=48gb:mem=48gb:scratch_local=10gb scripts/dbptm_repeat_training_pbs.sh
+```
+
+Use `sbatch --array=6-9` or `qsub -J 6-9` for the optional joint runs.
+
+### External predictors on the repeats
+
+Use the [same task numbers](#repeated-dbptm-cross-validation) with the
+[included inputs](data.md#external-predictor-inputs). The default arrays
+cover S, T and Y for split seeds 43 and 44, five folds per task. The driver
+uses the Phossil environment for scoring and a separate interpreter for each
+predictor. It expects the local versions of these sibling repositories.
+
+| MODEL | Entry points relative to the sibling checkout | Default Miniforge environment |
+| --- | --- | --- |
+| `deeppsp` | `DeepPSP/train.py`, `predict.py` with `-train-input` and `-model-dir` | `musite` (Keras 3 with PyTorch) |
+| `musitedeep` | `MusiteDeep/MusiteDeep_Keras2.0/MusiteDeep/train_general.py` and `predict_batch.py` | `musite` |
+| `phosf3c` | `PhosF3C/train.py` and `evaluate.py` for LoRA followed by Conformer | `f3c` |
+
+Set `EXTERNAL_ROOT` to an alternate predictor checkout and `EXTERNAL_PYTHON`
+to the absolute path of its Python executable. Without an override, the driver
+uses `~/miniforge3/envs/<environment>/bin/python` if present and otherwise
+`python` on PATH. Populate the Torch Hub ESM2 650M cache before running
+parallel PhosF3C jobs. Check GPU memory and walltime on your cluster.
+
+```bash
+# Preview the first fold of one task for each method.
+for method in deeppsp musitedeep phosf3c; do
+  DRY_RUN=1 EXTERNAL_FOLD=0 MODEL="$method" bash scripts/dbptm_repeat_training.sh 0
+done
+
+# Submit the three arrays on Slurm.
+for method in deeppsp musitedeep phosf3c; do
+  MODEL="$method" sbatch scripts/dbptm_repeat_training_slurm.sh
+done
+```
+
+On PBS, use `qsub -v MODEL=deeppsp scripts/dbptm_repeat_training_pbs.sh`
+and substitute each method. Include environment overrides in `-v` if needed.
+For local runs, omit `DRY_RUN`. Set `EXTERNAL_FOLD` to 0–4 for one fold or
+leave it unset for all five. Rerunning a task reuses completed stages.
+Avoid running the same method, split, residue set and fold twice concurrently.
+
+[seed_external.py](../scripts/seed_external.py) initializes each predictor process
+at seed 42. DeepPSP retains its own fixed validation and batch shuffles.
+The [external driver](../scripts/dbptm_repeat_external.py) writes weights, raw
+predictions and one `splits_<res>_chunked_max_split<N>_fold<K>_metrics.json`
+per fold under `model/new_logs/external/<method>/`. The comparison metrics use
+the original 0.5 cutoff and count overlapping positions once. Keep
+`external_per_residue_metrics.py` and `phosf3c_chunk_metrics.py` in `scripts/`
+on the training machine for this step.
+
 ### Scheduler and experiment scripts
 
 [release_training_slurm.sh](../scripts/release_training_slurm.sh) maps an array
